@@ -1,7 +1,7 @@
 /* オフライン対応 Service Worker
  * 更新時は CACHE_VERSION を上げることで古いキャッシュを破棄し、利用者に更新を通知する
  */
-const CACHE_VERSION = "hyogo-edu-v1";
+const CACHE_VERSION = "hyogo-edu-v2";
 const PRECACHE_URLS = [
   "./",
   "./index.html",
@@ -12,6 +12,8 @@ const PRECACHE_URLS = [
   "./data/cards-kihonho.js",
   "./data/cards-other-laws.js",
   "./data/questions-law.js",
+  "./data/common.js",
+  "./data/principle.js",
   "./icons/icon-192.png",
   "./icons/icon-512.png",
   "./icons/apple-touch-icon.png"
@@ -19,7 +21,7 @@ const PRECACHE_URLS = [
 
 self.addEventListener("install", (event) => {
   event.waitUntil(
-    caches.open(CACHE_VERSION).then((cache) => cache.addAll(PRECACHE_URLS))
+    caches.open(CACHE_VERSION).then((cache) => cache.addAll(PRECACHE_URLS.map((u) => new Request(u, { cache: "reload" }))))
   );
 });
 
@@ -47,7 +49,7 @@ self.addEventListener("fetch", (event) => {
   if (url.origin !== self.location.origin) return;
 
   event.respondWith(
-    caches.match(event.request).then((cached) => {
+    caches.match(event.request, { cacheName: CACHE_VERSION }).then((cached) => {
       if (cached) return cached;
       return fetch(event.request)
         .then((response) => {

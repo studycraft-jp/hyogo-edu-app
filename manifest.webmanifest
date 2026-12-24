@@ -1,7 +1,7 @@
 {
-  "name": "兵庫・小教採 教育法規（試作）",
+  "name": "兵庫・小教採 勉強アプリ（試作）",
   "short_name": "兵庫小教採",
-  "description": "兵庫県（神戸市以外）小学校教員採用試験の勉強アプリ試作版（教育法規20問＋暗記カード）",
+  "description": "兵庫県（神戸市以外）小学校教員採用試験の勉強アプリ試作版（問題と暗記カード）",
   "start_url": "./index.html",
   "display": "standalone",
   "background_color": "#FFFFFF",

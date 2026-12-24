@@ -1,0 +1,68 @@
+/* 追加分野（教育原理・教育心理・教育史）のデータを、教育法規と同じ項目の形にそろえる部品
+ * ID の付け方: 問題 q-<分野>-001 / カード card-<分野>-01（一度付けた ID は変えない）
+ */
+window.HYOGO_EXTRA = { questions: [], cards: [] };
+
+window.HYOGO_FIELD = function (fieldId, fieldName, checkedDate, sources) {
+  "use strict";
+  function source(key, article) {
+    const s = sources[key];
+    if (!s) throw new Error("出典キーがありません: " + key);
+    return { name: s.name, article: article, url: s.url || "", checkedDate: checkedDate };
+  }
+
+  return {
+    // type: "term"（用語） | "person"（人物） | "compare"（比較） | "timeline"（年表）
+    card: function (c) {
+      const keywords = [];
+      c.text.forEach(function (seg) {
+        (seg.match(/\{\{.+?\}\}/g) || []).forEach(function (m) { keywords.push(m.slice(2, -2)); });
+      });
+      const labels = { term: "用語", person: "人物", compare: "比較", timeline: "年表" };
+      window.HYOGO_EXTRA.cards.push({
+        id: c.id,
+        categoryId: fieldId,
+        lawId: fieldId,
+        lawName: fieldName,
+        cardType: c.type,
+        isCoreKihonho: false,
+        chapter: c.group,
+        articleNo: labels[c.type],
+        articleSort: window.HYOGO_EXTRA.cards.length,
+        title: c.title,
+        oneLine: c.one,
+        keywords: keywords,
+        textSegments: c.text,
+        plainLanguage: c.plain,
+        example: c.example,
+        pitfall: c.pitfall,
+        related: c.related || [],
+        source: source(c.src[0], c.src[1])
+      });
+    },
+    // pos: 正解を置く位置（0〜3）。wrong: [[選択肢, 違う理由], ×3]
+    q: function (q) {
+      const choices = q.wrong.map(function (w) { return w[0]; });
+      choices.splice(q.pos, 0, q.answer);
+      window.HYOGO_EXTRA.questions.push({
+        id: q.id,
+        categoryId: fieldId,
+        lawId: fieldId,
+        lawName: fieldName,
+        format: q.format || "choice",
+        scene: !!q.scene,
+        cardId: q.card,
+        prompt: q.prompt,
+        choices: choices,
+        answerIndex: q.pos,
+        explanation: {
+          reason: q.reason,
+          wrongReasons: q.wrong.map(function (w) { return w[0] + "：" + w[1]; }),
+          plainLanguage: q.plain,
+          example: q.example,
+          source: source(q.src[0], q.src[1])
+        }
+      });
+    }
+  };
+};

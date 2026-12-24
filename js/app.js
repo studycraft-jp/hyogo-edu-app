@@ -9,15 +9,22 @@
   const REVIEW_INTERVALS = [1, 3, 7, 14]; // 日数：1日後・3日後・7日後・14日後
 
   const SUBJECTS = window.HYOGO_SUBJECTS;
+  const EXTRA = window.HYOGO_EXTRA || { questions: [], cards: [] };
   const ALL_CARDS = [
     ...(window.HYOGO_CARDS_KIHONHO || []),
-    ...(window.HYOGO_CARDS_OTHER || [])
+    ...(window.HYOGO_CARDS_OTHER || []),
+    ...EXTRA.cards
   ];
-  const ALL_QUESTIONS = window.HYOGO_QUESTIONS_LAW || [];
+  const LAW_CATEGORY = "kyoshoku_law";
+  const LAW_QUESTIONS = window.HYOGO_QUESTIONS_LAW || [];
+  const ALL_QUESTIONS = [...LAW_QUESTIONS, ...EXTRA.questions];
+  // データがある追加分野だけを表示する
+  const FIELDS = SUBJECTS.fields.filter((f) => ALL_CARDS.some((c) => c.categoryId === f.id));
+  const CATEGORIES = [{ id: LAW_CATEGORY, name: "教育法規" }, ...FIELDS];
 
   const CARD_MAP = new Map(ALL_CARDS.map((c) => [c.id, c]));
   const QUESTION_MAP = new Map(ALL_QUESTIONS.map((q) => [q.id, q]));
-  const LAW_MAP = new Map(SUBJECTS.laws.map((l) => [l.id, l]));
+  const LAW_MAP = new Map([...SUBJECTS.laws, ...FIELDS].map((l) => [l.id, l]));
   const CORE_KIHONHO_CARDS = ALL_CARDS.filter((c) => c.isCoreKihonho);
 
   // ---------- 日付ユーティリティ（ローカル日付 YYYY-MM-DD） ----------
@@ -245,11 +252,30 @@
     return CORE_KIHONHO_CARDS.filter((c) => getCardStatus(c.id) === "learned").length;
   }
 
+  // 学習が少ない分野から順に、1つずつ取り出して並べる
+  function mixByCategory(candidates, studied) {
+    const groups = CATEGORIES.map((cat) => ({
+      count: studied.filter((x) => x.categoryId === cat.id).length,
+      list: candidates.filter((x) => x.categoryId === cat.id)
+    }));
+    const mixed = [];
+    while (groups.some((g) => g.list.length > 0)) {
+      const next = groups.filter((g) => g.list.length > 0).sort((a, b) => a.count - b.count)[0];
+      mixed.push(next.list.shift());
+      next.count += 1;
+    }
+    return mixed;
+  }
+
   function getTodayQueueQuestions() {
     const limit = state.settings.dailyQuestions;
     const due = getDueQuestions();
     const dueIds = new Set(due.map((q) => q.id));
-    const unseen = ALL_QUESTIONS.filter((q) => !state.questionRecords[q.id] && !dueIds.has(q.id));
+    due.sort((a, b) => state.questionRecords[a.id].nextReviewDate.localeCompare(state.questionRecords[b.id].nextReviewDate));
+    const unseen = mixByCategory(
+      ALL_QUESTIONS.filter((q) => !state.questionRecords[q.id] && !dueIds.has(q.id)),
+      ALL_QUESTIONS.filter((q) => state.questionRecords[q.id])
+    );
     const rest = ALL_QUESTIONS.filter((q) => state.questionRecords[q.id] && !dueIds.has(q.id));
     return [...due, ...unseen, ...rest].slice(0, limit);
   }
@@ -260,7 +286,11 @@
     const dueIds = new Set(due.map((c) => c.id));
     const check = ALL_CARDS.filter((c) => getCardStatus(c.id) === "check" && !dueIds.has(c.id));
     const checkIds = new Set(check.map((c) => c.id));
-    const unseen = ALL_CARDS.filter((c) => getCardStatus(c.id) === "unlearned" && !dueIds.has(c.id) && !checkIds.has(c.id));
+    due.sort((a, b) => state.cardRecords[a.id].nextReviewDate.localeCompare(state.cardRecords[b.id].nextReviewDate));
+    const unseen = mixByCategory(
+      ALL_CARDS.filter((c) => getCardStatus(c.id) === "unlearned" && !dueIds.has(c.id) && !checkIds.has(c.id)),
+      ALL_CARDS.filter((c) => getCardStatus(c.id) !== "unlearned")
+    );
     const rest = ALL_CARDS.filter((c) => !dueIds.has(c.id) && !checkIds.has(c.id) && getCardStatus(c.id) === "learned");
     return [...due, ...check, ...unseen, ...rest].slice(0, limit);
   }
@@ -269,7 +299,12 @@
   const ui = {
     activeTab: "home",
     // 暗記タブ状態
-    memFilter: "kihonho", // 'kihonho' | 'other' | 'compare'
+    memSubject: "kyoshoku_law", // 分野ID
+    memFilter: "kihonho", // 法規: 'kihonho' | 'other' | 'compare' / 追加分野: 'all' | カードの種類
+    matchDir: "name_to_desc", // 当てっこの向き
+    matchKind: "term", // 'person' | 'term'
+    matchItem: null,
+    matchAnswered: null,
     memMode: "list", // 'list' | 'flash' | 'cloze' | 'numquiz'
     memSearch: "",
     memCardList: [],
@@ -351,6 +386,52 @@
     else if (ui.activeTab === "practice") renderPractice();
     else if (ui.activeTab === "review") renderReview();
     else if (ui.activeTab === "record") renderRecord();
+  }
+
+  function categoryStats(catId) {
+    const qs = ALL_QUESTIONS.filter((q) => q.categoryId === catId);
+    const cards = ALL_CARDS.filter((c) => c.categoryId === catId);
+    let attempts = 0;
+    let correct = 0;
+    let solved = 0;
+    qs.forEach((q) => {
+      const r = state.questionRecords[q.id];
+      if (r) {
+        solved += 1;
+        attempts += r.attempts;
+        correct += r.correct;
+      }
+    });
+    return {
+      total: qs.length,
+      solved,
+      attempts,
+      correct,
+      cards: cards.length,
+      learned: cards.filter((c) => getCardStatus(c.id) === "learned").length
+    };
+  }
+
+  function categoryRowsHtml() {
+    return CATEGORIES.map((cat) => {
+      const s = categoryStats(cat.id);
+      const acc = s.attempts > 0 ? `${Math.round((s.correct / s.attempts) * 100)}%` : "未挑戦";
+      const cardPct = s.cards > 0 ? Math.round((s.learned / s.cards) * 100) : 0;
+      return `
+        <li>
+          <button type="button" class="flat-row" data-action="open-category" data-cat="${cat.id}">
+            <div>
+              <div class="flat-title">${escapeHtml(cat.name)}</div>
+              <div class="flat-meta">問題 ${s.solved}/${s.total}問・暗記 ${s.learned}/${s.cards}枚（${cardPct}%）</div>
+            </div>
+            <div class="flat-right">
+              <span class="badge ${s.attempts > 0 && s.correct / s.attempts >= 0.8 ? "badge-ok" : ""}">正答率 ${acc}</span>
+            </div>
+            <div class="prog-bar"><span class="${cardPct === 100 ? "is-ok" : ""}" style="width:${cardPct}%"></span></div>
+          </button>
+        </li>
+      `;
+    }).join("");
   }
 
   // =========================================================================
@@ -437,7 +518,7 @@
 
     // 将来追加予定の分野
     const futureRowsHtml = SUBJECTS.categories
-      .filter((c) => !c.active)
+      .filter((c) => !c.active && !FIELDS.some((f) => f.group === c.id))
       .map((c) => `
         <li>
           <div class="flat-row">
@@ -499,11 +580,14 @@
         <button type="button" class="btn btn-sub btn-block btn-sm" data-action="go-kihonho">教育基本法を覚える</button>
       </div>
 
+      <h2 class="sec-head">分野別の正答率と暗記の進み具合</h2>
+      <ul class="flat-list">${categoryRowsHtml()}</ul>
+
       <h2 class="sec-head">教育法規（法令別）</h2>
       <ul class="flat-list">${lawRowsHtml}</ul>
 
       <h2 class="sec-head">今後追加予定の分野</h2>
-      <p class="sec-sub">試作版は教育法規のみです。あとから以下の分野を追加できる作りになっています。</p>
+      <p class="sec-sub">以下の分野は、まだ問題がありません。</p>
       <ul class="flat-list">${futureRowsHtml}</ul>
     `;
   }
@@ -512,13 +596,15 @@
   // 2. 暗記画面
   // =========================================================================
   function getFilteredCards() {
-    let list = [];
-    if (ui.memFilter === "kihonho") {
-      list = ALL_CARDS.filter((c) => c.lawId === "kihonho" && c.cardType !== "compare");
+    let list = ALL_CARDS.filter((c) => c.categoryId === ui.memSubject);
+    if (ui.memSubject !== LAW_CATEGORY) {
+      if (ui.memFilter !== "all") list = list.filter((c) => c.cardType === ui.memFilter);
+    } else if (ui.memFilter === "kihonho") {
+      list = list.filter((c) => c.lawId === "kihonho" && c.cardType !== "compare");
     } else if (ui.memFilter === "compare") {
-      list = ALL_CARDS.filter((c) => c.cardType === "compare");
+      list = list.filter((c) => c.cardType === "compare");
     } else {
-      list = ALL_CARDS.filter((c) => c.lawId !== "kihonho");
+      list = list.filter((c) => c.lawId !== "kihonho" && c.cardType !== "compare");
     }
 
     const q = ui.memSearch.trim();
@@ -561,7 +647,7 @@
       return `
         <div class="cloze-full-box" data-action="toggle-cloze-full">
           <div class="cloze-full-mask">
-            条文を頭の中で思い出してからタップしてください<br>
+            内容を頭の中で思い出してからタップしてください<br>
             <span style="font-size:13px; color:var(--ink-soft);">ヒント：${escapeHtml(card.oneLine)}</span>
           </div>
         </div>
@@ -629,7 +715,110 @@
     return '<span class="badge">未学習</span>';
   }
 
+  function filterFor(card) {
+    if (card.categoryId !== LAW_CATEGORY) return "all";
+    if (card.cardType === "compare") return "compare";
+    return card.lawId === "kihonho" ? "kihonho" : "other";
+  }
+
+  function setMemSubject(catId) {
+    ui.memSubject = catId;
+    ui.memFilter = catId === LAW_CATEGORY ? "kihonho" : "all";
+    ui.memMode = "list";
+    ui.memCardList = [];
+    ui.memCardIdx = 0;
+    ui.memSearch = "";
+    ui.flashFlipped = false;
+    ui.clozeRevealed = new Set();
+    ui.clozeFullShown = false;
+    ui.matchItem = null;
+  }
+
+  function shuffle(list) {
+    for (let i = list.length - 1; i > 0; i--) {
+      const j = Math.floor(Math.random() * (i + 1));
+      [list[i], list[j]] = [list[j], list[i]];
+    }
+    return list;
+  }
+
+  // ---------- 人物・用語の当てっこ ----------
+  function matchPool(kind) {
+    return ALL_CARDS.filter((c) => c.categoryId === ui.memSubject && c.cardType === kind);
+  }
+
+  function buildMatchQuestion() {
+    if (matchPool(ui.matchKind).length < 4) ui.matchKind = ui.matchKind === "term" ? "person" : "term";
+    const pool = matchPool(ui.matchKind);
+    const card = pool[Math.floor(Math.random() * pool.length)];
+    const picks = shuffle([card, ...shuffle(pool.filter((c) => c.id !== card.id)).slice(0, 3)]);
+    const toDesc = ui.matchDir === "name_to_desc";
+    const word = ui.matchKind === "person" ? "人物" : "用語";
+    const desc = ui.matchKind === "person" ? "主張" : "意味";
+    ui.matchItem = {
+      card,
+      correctId: card.id,
+      prompt: toDesc ? `${word}「${card.title}」の${desc}はどれか？` : `次の${desc}に当てはまる${word}はどれか？\n\n${card.oneLine}`,
+      choices: picks.map((c) => ({ id: c.id, label: toDesc ? c.oneLine : c.title }))
+    };
+    ui.matchAnswered = null;
+  }
+
+  function matchHtml() {
+    const kinds = [["person", "人物"], ["term", "用語"]].filter(([k]) => matchPool(k).length >= 4);
+    if (!ui.matchItem) buildMatchQuestion();
+    const item = ui.matchItem;
+    const answered = ui.matchAnswered;
+    const isOk = answered === item.correctId;
+    const word = ui.matchKind === "person" ? "人物" : "用語";
+    const desc = ui.matchKind === "person" ? "主張" : "意味";
+    return `
+      ${kinds.length > 1 ? `
+        <div class="segments" aria-label="当てっこの種類">
+          ${kinds.map(([k, label]) => `<button type="button" class="seg-btn ${ui.matchKind === k ? "active" : ""}" data-action="match-kind" data-val="${k}">${label}</button>`).join("")}
+        </div>
+      ` : ""}
+      <div class="segments" aria-label="出題の向き">
+        <button type="button" class="seg-btn ${ui.matchDir === "name_to_desc" ? "active" : ""}" data-action="match-dir" data-val="name_to_desc">${word}→${desc}</button>
+        <button type="button" class="seg-btn ${ui.matchDir === "desc_to_name" ? "active" : ""}" data-action="match-dir" data-val="desc_to_name">${desc}→${word}</button>
+      </div>
+      <div class="card">
+        <div class="quiz-prompt">${escapeHtml(item.prompt)}</div>
+        <ul class="choices-list">
+          ${item.choices.map((ch, i) => {
+            let cls = "";
+            if (answered) {
+              if (ch.id === item.correctId) cls = "is-correct";
+              else if (ch.id === answered) cls = "is-wrong";
+            }
+            return `
+              <li>
+                <button type="button" class="choice-btn ${cls}" data-action="match-answer" data-val="${ch.id}" ${answered ? "disabled" : ""}>
+                  <span class="choice-num">${i + 1}</span>
+                  <span>${escapeHtml(ch.label)}</span>
+                </button>
+              </li>
+            `;
+          }).join("")}
+        </ul>
+        ${answered ? `
+          <div class="judge-banner ${isOk ? "is-ok" : "is-ng"}">${isOk ? "正解" : "不正解"}：${escapeHtml(item.card.title)}</div>
+          <p style="margin-bottom:12px;">${escapeHtml(item.card.oneLine)}</p>
+          <div class="btn-row">
+            <button type="button" class="btn btn-sub btn-sm" data-action="open-card-detail" data-card-id="${item.card.id}">このカードを読む</button>
+            <button type="button" class="btn btn-primary btn-sm" data-action="match-next">次の問題へ</button>
+          </div>
+        ` : ""}
+      </div>
+    `;
+  }
+
   function renderMemorize() {
+    const isLaw = ui.memSubject === LAW_CATEGORY;
+    const stats = categoryStats(ui.memSubject);
+    const unit = isLaw ? "条" : "カード";
+    const typeLabels = [["all", "すべて"], ["person", "人物"], ["term", "用語"], ["compare", "比較"], ["timeline", "年表"]]
+      .filter(([k]) => k === "all" || ALL_CARDS.some((c) => c.categoryId === ui.memSubject && c.cardType === k));
     const container = document.getElementById("view-memorize");
     const kihonLearned = getKihonhoMasteredCount();
     const kihonTotal = CORE_KIHONHO_CARDS.length;
@@ -642,23 +831,28 @@
       ${returnBtnHtml}
       <div style="display:flex; justify-content:space-between; align-items:baseline; gap:8px; flex-wrap:wrap;">
         <h2 class="sec-head" style="margin-top:4px;">暗記カード</h2>
-        <span class="badge badge-navy">教育基本法 ${kihonLearned}/${kihonTotal}条 覚えた</span>
+        <span class="badge badge-navy">${isLaw ? `教育基本法 ${kihonLearned}/${kihonTotal}条 覚えた` : `${stats.learned}/${stats.cards}枚 覚えた`}</span>
       </div>
       <div class="info-box">
         <b>「チェック」とは：</b>「まだあやしい・もう一度見たい」の印です。チェックを付けたカードは、復習タブに自動で入ります。
       </div>
 
-      <div class="segments" role="tablist" aria-label="法令の切り替え">
-        <button type="button" class="seg-btn ${ui.memFilter === "kihonho" ? "active" : ""}" data-action="mem-filter" data-val="kihonho">教育基本法</button>
-        <button type="button" class="seg-btn ${ui.memFilter === "other" ? "active" : ""}" data-action="mem-filter" data-val="other">その他法令</button>
-        <button type="button" class="seg-btn ${ui.memFilter === "compare" ? "active" : ""}" data-action="mem-filter" data-val="compare">比較カード</button>
+      <div class="segments" role="tablist" aria-label="分野の切り替え">
+        ${CATEGORIES.map((cat) => `<button type="button" class="seg-btn ${ui.memSubject === cat.id ? "active" : ""}" data-action="mem-subject" data-val="${cat.id}">${escapeHtml(cat.name)}</button>`).join("")}
+      </div>
+
+      <div class="segments" role="tablist" aria-label="カードの切り替え">
+        ${(isLaw ? [["kihonho", "教育基本法"], ["other", "その他法令"], ["compare", "比較カード"]] : typeLabels)
+          .map(([k, label]) => `<button type="button" class="seg-btn ${ui.memFilter === k ? "active" : ""}" data-action="mem-filter" data-val="${k}">${label}</button>`).join("")}
       </div>
 
       <div class="segments" role="tablist" aria-label="覚え方の切り替え">
         <button type="button" class="seg-btn ${ui.memMode === "list" ? "active" : ""}" data-action="mem-mode" data-val="list">一覧</button>
         <button type="button" class="seg-btn ${ui.memMode === "flash" ? "active" : ""}" data-action="mem-mode" data-val="flash">フラッシュカード</button>
         <button type="button" class="seg-btn ${ui.memMode === "cloze" ? "active" : ""}" data-action="mem-mode" data-val="cloze">段階的な穴埋め</button>
-        <button type="button" class="seg-btn ${ui.memMode === "numquiz" ? "active" : ""}" data-action="mem-mode" data-val="numquiz">条番号当て</button>
+        ${isLaw
+          ? `<button type="button" class="seg-btn ${ui.memMode === "numquiz" ? "active" : ""}" data-action="mem-mode" data-val="numquiz">条番号当て</button>`
+          : `<button type="button" class="seg-btn ${ui.memMode === "match" ? "active" : ""}" data-action="mem-mode" data-val="match">当てっこ</button>`}
       </div>
     `;
 
@@ -666,7 +860,7 @@
 
     if (ui.memMode === "list") {
       const cards = getFilteredCards();
-      const structureHtml = ui.memFilter === "kihonho" && !ui.memSearch.trim()
+      const structureHtml = isLaw && ui.memFilter === "kihonho" && !ui.memSearch.trim()
         ? `
           <h3 class="sec-head" style="font-size:17px;">教育基本法の全体構造</h3>
           <div class="structure-list">
@@ -683,7 +877,7 @@
       // 章ごと（または法令ごと）にグルーピング
       const groups = new Map();
       cards.forEach((c) => {
-        const gKey = ui.memFilter === "other" ? c.lawName : c.chapter;
+        const gKey = isLaw && ui.memFilter === "other" ? c.lawName : c.chapter;
         if (!groups.has(gKey)) groups.set(gKey, []);
         groups.get(gKey).push(c);
       });
@@ -701,7 +895,7 @@
               <li>
                 <button type="button" class="flat-row" data-action="open-card-detail" data-card-id="${c.id}">
                   <div>
-                    <div class="flat-title">${escapeHtml(c.articleNo)} ${escapeHtml(c.title)}</div>
+                    <div class="flat-title">${isLaw ? `${escapeHtml(c.articleNo)} ` : ""}${escapeHtml(c.title)}</div>
                     <div class="flat-meta">${escapeHtml(c.oneLine)}</div>
                   </div>
                   <div class="flat-right">${statusBadgeHtml(st)}</div>
@@ -715,7 +909,7 @@
 
       bodyHtml = `
         <input type="search" id="memSearchInput" class="search-input"
-          placeholder="条番号やキーワードで探す（例：第14条、人格の完成）"
+          placeholder="${isLaw ? "条番号やキーワードで探す（例：第14条、人格の完成）" : "名前やキーワードで探す"}"
           value="${escapeHtml(ui.memSearch)}">
         ${structureHtml}
         ${groupsHtml}
@@ -739,7 +933,7 @@
             <div style="display:flex; gap:6px; align-items:center;">
               ${statusBadgeHtml(st)}
               <button type="button" class="btn btn-sub btn-sm" data-action="toggle-flash-front">
-                表：${ui.flashFrontType === "title" ? "条番号と見出し" : "キーワード穴"}
+                表：${ui.flashFrontType === "title" ? (isLaw ? "条番号と見出し" : "見出し") : "キーワード穴"}
               </button>
             </div>
           </div>
@@ -749,7 +943,7 @@
             <div class="flash-front-title">${escapeHtml(card.title)}</div>
             ${!ui.flashFlipped ? `
               ${ui.flashFrontType === "blank" ? `<p class="article-text">${frontPreview}</p>` : ""}
-              <p class="flash-hint">タップして答え・条文を見る</p>
+              <p class="flash-hint">タップして答え${isLaw ? "・条文" : ""}を見る</p>
             ` : `
               <div class="detail-block">
                 <div class="detail-label">一言要約</div>
@@ -762,7 +956,7 @@
                 </div>
               </div>
               <div class="detail-block">
-                <div class="detail-label">条文（現行）</div>
+                <div class="detail-label">${isLaw ? "条文（現行）" : "覚える内容"}</div>
                 <div class="article-text">${renderHighlightedText(card.textSegments)}</div>
               </div>
               <div class="detail-block">
@@ -784,13 +978,13 @@
               ` : ""}
               ${card.related && card.related.length > 0 ? `
                 <div class="detail-block">
-                  <div class="detail-label">関連する条文</div>
+                  <div class="detail-label">${isLaw ? "関連する条文" : "関連するカード"}</div>
                   <p>${escapeHtml(card.related.join(" ／ "))}</p>
                 </div>
               ` : ""}
               <div class="source-box">
                 出典：${escapeHtml(card.source.name)} ${escapeHtml(card.source.article)}（確認日：${escapeHtml(card.source.checkedDate)}）<br>
-                <a href="${escapeHtml(card.source.url)}" target="_blank" rel="noopener noreferrer">${escapeHtml(card.source.url)}</a>
+                ${card.source.url ? `<a href="${escapeHtml(card.source.url)}" target="_blank" rel="noopener noreferrer">${escapeHtml(card.source.url)}</a>` : ""}
               </div>
             `}
           </div>
@@ -800,8 +994,8 @@
             <button type="button" class="btn btn-ok" data-action="rate-card" data-card-id="${card.id}" data-rate="learned">覚えた</button>
           </div>
           <div class="btn-row">
-            <button type="button" class="btn btn-sub btn-sm" data-action="mem-prev" ${idx === 0 ? "disabled" : ""}>前の条へ</button>
-            <button type="button" class="btn btn-sub btn-sm" data-action="mem-next" ${idx >= list.length - 1 ? "disabled" : ""}>次の条へ</button>
+            <button type="button" class="btn btn-sub btn-sm" data-action="mem-prev" ${idx === 0 ? "disabled" : ""}>前の${unit}へ</button>
+            <button type="button" class="btn btn-sub btn-sm" data-action="mem-next" ${idx >= list.length - 1 ? "disabled" : ""}>次の${unit}へ</button>
           </div>
         `;
       }
@@ -841,11 +1035,13 @@
             <button type="button" class="btn btn-ok" data-action="rate-card" data-card-id="${card.id}" data-rate="learned">覚えた</button>
           </div>
           <div class="btn-row">
-            <button type="button" class="btn btn-sub btn-sm" data-action="mem-prev" ${idx === 0 ? "disabled" : ""}>前の条へ</button>
-            <button type="button" class="btn btn-sub btn-sm" data-action="mem-next" ${idx >= list.length - 1 ? "disabled" : ""}>次の条へ</button>
+            <button type="button" class="btn btn-sub btn-sm" data-action="mem-prev" ${idx === 0 ? "disabled" : ""}>前の${unit}へ</button>
+            <button type="button" class="btn btn-sub btn-sm" data-action="mem-next" ${idx >= list.length - 1 ? "disabled" : ""}>次の${unit}へ</button>
           </div>
         `;
       }
+    } else if (ui.memMode === "match") {
+      bodyHtml = matchHtml();
     } else if (ui.memMode === "numquiz") {
       if (!ui.numQuizItem) buildNumberQuizQuestion();
       const item = ui.numQuizItem;
@@ -945,10 +1141,10 @@
     if (ui.practiceLawId) {
       const law = LAW_MAP.get(ui.practiceLawId);
       const lawQuestions = ALL_QUESTIONS.filter((q) => q.lawId === law.id);
-      const lawCards = ALL_CARDS.filter((c) => c.lawId === law.id && c.cardType !== "compare");
+      const lawCards = ALL_CARDS.filter((c) => c.lawId === law.id && (c.categoryId !== LAW_CATEGORY || c.cardType !== "compare"));
 
       container.innerHTML = `
-        <button type="button" class="btn btn-sub btn-sm" style="margin-bottom:12px;" data-action="back-to-law-list">法令一覧に戻る</button>
+        <button type="button" class="btn btn-sub btn-sm" style="margin-bottom:12px;" data-action="back-to-law-list">演習の一覧に戻る</button>
         <h2 class="sec-head">${escapeHtml(law.name)}</h2>
         <p class="sec-sub">はじめて学ぶ方向けの3ステップです。上から順に進めるのがおすすめです。</p>
 
@@ -962,7 +1158,7 @@
 
         <div class="card">
           <div class="badge badge-navy" style="margin-bottom:8px;">ステップ2：暗記カードで覚える</div>
-          <p class="flat-meta" style="margin-bottom:12px;">この法令の暗記カード（${lawCards.length}枚）を確認します。</p>
+          <p class="flat-meta" style="margin-bottom:12px;">この範囲の暗記カード（${lawCards.length}枚）を確認します。</p>
           <button type="button" class="btn btn-navy btn-block" data-action="practice-to-cards" data-law="${law.id}">暗記カードを開く（${lawCards.length}枚）</button>
         </div>
 
@@ -993,10 +1189,27 @@
     }).join("");
 
     container.innerHTML = `
-      <h2 class="sec-head">演習（教育法規 20問）</h2>
+      <h2 class="sec-head">演習</h2>
+      ${FIELDS.length > 0 ? `
+        <ul class="flat-list">
+          ${FIELDS.map((f) => `
+            <li>
+              <button type="button" class="flat-row" data-action="open-law-practice" data-law="${f.id}">
+                <div>
+                  <div class="flat-title">${escapeHtml(f.name)}</div>
+                  <div class="flat-meta">${categoryStats(f.id).total}問・${categoryStats(f.id).solved}問解答済み（要点→暗記→演習）</div>
+                </div>
+                <span class="badge badge-navy">開く</span>
+              </button>
+            </li>
+          `).join("")}
+        </ul>
+      ` : ""}
+
+      <h2 class="sec-head">教育法規（${LAW_QUESTIONS.length}問）</h2>
       <p class="sec-sub">法令を選んで「要点を読む → 暗記カード → 問題」の順に進められます。</p>
 
-      <button type="button" class="btn btn-primary btn-block" style="margin-bottom:16px;" data-action="start-all-quiz">教育法規 全20問をまとめて解く</button>
+      <button type="button" class="btn btn-primary btn-block" style="margin-bottom:16px;" data-action="start-all-quiz">教育法規 全${LAW_QUESTIONS.length}問をまとめて解く</button>
 
       <ul class="flat-list">${rowsHtml}</ul>
     `;
@@ -1069,15 +1282,15 @@
 
           <div class="source-box">
             出典：${escapeHtml(exp.source.name)} ${escapeHtml(exp.source.article)}（確認日：${escapeHtml(exp.source.checkedDate)}）<br>
-            <a href="${escapeHtml(exp.source.url)}" target="_blank" rel="noopener noreferrer">${escapeHtml(exp.source.url)}</a>
+            ${exp.source.url ? `<a href="${escapeHtml(exp.source.url)}" target="_blank" rel="noopener noreferrer">${escapeHtml(exp.source.url)}</a>` : ""}
           </div>
 
           ${q.cardId && CARD_MAP.has(q.cardId) ? `
             <div style="margin-top:14px;">
               <button type="button" class="btn btn-navy btn-block btn-sm" data-action="jump-to-card" data-card-id="${q.cardId}">
-                この条文の暗記カードを見る
+                ${q.categoryId === LAW_CATEGORY ? "この条文" : "この問題"}の暗記カードを見る
               </button>
-              ${!isCorrect ? `<p class="flat-meta" style="margin-top:6px;">この条文は暗記の復習（1日後）にも追加されました。</p>` : ""}
+              ${!isCorrect ? `<p class="flat-meta" style="margin-top:6px;">対応する暗記カードは、暗記の復習（1日後）にも追加されました。</p>` : ""}
             </div>
           ` : ""}
         </div>
@@ -1098,7 +1311,7 @@
       <div class="card">
         <div style="display:flex; gap:6px; flex-wrap:wrap; margin-bottom:6px;">
           <span class="badge badge-navy">${escapeHtml(q.lawName)}</span>
-          <span class="badge">${q.format === "blank" ? "条文の穴埋め" : "4択問題"}</span>
+          <span class="badge">${q.format === "blank" ? (q.categoryId === LAW_CATEGORY ? "条文の穴埋め" : "穴埋め") : q.scene ? "場面で考える" : "4択問題"}</span>
         </div>
         <div class="quiz-prompt">${escapeHtml(q.prompt)}</div>
 
@@ -1298,7 +1511,10 @@
         </div>
       </div>
 
-      <h3 class="sec-head" style="font-size:17px;">法令別の記録</h3>
+      <h3 class="sec-head" style="font-size:17px;">分野別の記録</h3>
+      <ul class="flat-list">${categoryRowsHtml()}</ul>
+
+      <h3 class="sec-head" style="font-size:17px;">教育法規（法令別）の記録</h3>
       <ul class="flat-list">${lawRows}</ul>
 
       <h2 class="sec-head" id="settingsAnchor">設定</h2>
@@ -1485,7 +1701,49 @@
         }, 50);
         break;
 
+      case "open-category":
+        if (actEl.dataset.cat === LAW_CATEGORY) {
+          ui.practiceLawId = null;
+          ui.quizSession = null;
+          switchTab("practice");
+        } else {
+          ui.practiceLawId = actEl.dataset.cat;
+          ui.quizSession = null;
+          switchTab("practice");
+        }
+        break;
+
+      case "mem-subject":
+        setMemSubject(actEl.dataset.val);
+        renderMemorize();
+        break;
+
+      case "match-kind":
+        ui.matchKind = actEl.dataset.val;
+        ui.matchItem = null;
+        renderMemorize();
+        break;
+
+      case "match-dir":
+        ui.matchDir = actEl.dataset.val;
+        ui.matchItem = null;
+        renderMemorize();
+        break;
+
+      case "match-answer":
+        if (!ui.matchAnswered) {
+          ui.matchAnswered = actEl.dataset.val;
+          renderMemorize();
+        }
+        break;
+
+      case "match-next":
+        ui.matchItem = null;
+        renderMemorize();
+        break;
+
       case "go-kihonho":
+        ui.memSubject = LAW_CATEGORY;
         ui.memFilter = "kihonho";
         ui.memMode = "list";
         ui.memCardList = [];
@@ -1502,6 +1760,7 @@
           showToast("暗記カードがありません。");
           return;
         }
+        setMemSubject(list[0].categoryId);
         ui.memCardList = list;
         ui.memCardIdx = 0;
         ui.flashFlipped = false;
@@ -1523,8 +1782,11 @@
 
       case "practice-to-cards": {
         const lawId = actEl.dataset.law;
-        ui.memFilter = lawId === "kihonho" ? "kihonho" : "other";
-        ui.memCardList = ALL_CARDS.filter((c) => c.lawId === lawId && c.cardType !== "compare");
+        const cards = ALL_CARDS.filter((c) => c.lawId === lawId && (c.categoryId !== LAW_CATEGORY || c.cardType !== "compare"));
+        if (cards.length === 0) return;
+        setMemSubject(cards[0].categoryId);
+        ui.memFilter = filterFor(cards[0]);
+        ui.memCardList = cards;
         ui.memCardIdx = 0;
         ui.flashFlipped = false;
         ui.memMode = "flash";
@@ -1541,7 +1803,7 @@
       }
 
       case "start-all-quiz":
-        startQuizSession("教育法規 全20問", ALL_QUESTIONS, "practice");
+        startQuizSession(`教育法規 全${LAW_QUESTIONS.length}問`, LAW_QUESTIONS, "practice");
         break;
 
       case "start-due-quiz":
@@ -1551,6 +1813,7 @@
       case "start-due-cards": {
         const dueC = getDueCards();
         if (dueC.length === 0) return;
+        setMemSubject(dueC[0].categoryId);
         ui.memCardList = dueC;
         ui.memCardIdx = 0;
         ui.flashFlipped = false;
@@ -1585,7 +1848,8 @@
         const cid = actEl.dataset.cardId;
         const card = CARD_MAP.get(cid);
         if (!card) return;
-        ui.memFilter = card.cardType === "compare" ? "compare" : card.lawId === "kihonho" ? "kihonho" : "other";
+        setMemSubject(card.categoryId);
+        ui.memFilter = filterFor(card);
         const filtered = getFilteredCards();
         const foundIdx = filtered.findIndex((c) => c.id === cid);
         ui.memCardList = foundIdx >= 0 ? filtered : [card];
@@ -1601,7 +1865,8 @@
         const card = CARD_MAP.get(cid);
         if (!card) return;
         ui.memReturnContext = { tab: "practice" };
-        ui.memFilter = card.lawId === "kihonho" ? "kihonho" : "other";
+        setMemSubject(card.categoryId);
+        ui.memFilter = filterFor(card);
         ui.memCardList = [card];
         ui.memCardIdx = 0;
         ui.flashFlipped = true;

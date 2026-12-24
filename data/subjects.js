@@ -4,10 +4,28 @@
 window.HYOGO_SUBJECTS = {
   // 大分野（タブやフィルタで将来拡張可能）
   categories: [
-    { id: "kyoshoku_law", name: "教育法規", active: true, note: "試作版で公開中（20問・暗記カード）" },
+    { id: "kyoshoku_law", name: "教育法規", active: true, note: "20問・暗記カード" },
     { id: "kyoshoku_principle", name: "教育原理・教育心理・教育史", active: false, note: "今後追加予定" },
     { id: "general", name: "一般教養（国・社・数・理・英・情報・時事・兵庫）", active: false, note: "今後追加予定" },
     { id: "elem_5", name: "小学校専門5教科（国・社・算・理・英）", active: false, note: "今後追加予定" }
+  ],
+
+  // 追加分野（データがある分野だけ画面に出る）
+  fields: [
+    {
+      id: "principle",
+      group: "kyoshoku_principle",
+      name: "教育原理",
+      summary: {
+        lead: "学校で「何を、どのように教え、子どもをどう支えるか」の基本です。文部科学省の資料の言葉が、そのまま問われやすい分野です。",
+        points: [
+          "学習指導要領：三つの柱、主体的・対話的で深い学び、カリキュラム・マネジメント。",
+          "授業づくり：個別最適な学びと協働的な学びは、セットで考える。",
+          "生徒指導：問題対応だけでなく、全ての子の成長を支える活動。",
+          "特別支援教育：合理的配慮、二つの「個別の計画」の違い、コーディネーターの役割。"
+        ]
+      }
+    }
   ],
 
   // 教育法規の法令リスト
