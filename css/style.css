@@ -1300,3 +1300,30 @@ body:has(.view.active .action-dock) .toast { bottom: calc(160px + env(safe-area-
 /* 長いキーワードとボタンは折り返す */
 .card .badge { max-width: 100%; white-space: normal; border-radius: 12px; text-align: left; }
 .cross-link-list .btn { white-space: normal; text-align: left; min-width: 0; max-width: 100%; }
+
+/* 押しやすさ：小さいボタンも48px以上 */
+.btn-sm, .seg-btn { min-height: 48px; }
+.other-fields-details > summary, .card-more > summary { padding-top: 13px; padding-bottom: 13px; }
+.other-fields-details { padding-top: 0; padding-bottom: 0; }
+.other-fields-details[open] { padding-bottom: 12px; }
+.cloze-blank { min-height: 40px; }
+.seg-btn:active, .tab-btn:active, summary:active { opacity: 0.6; }
+
+/* 戻るボタンはスクロールしても上に残る */
+.back-btn {
+  position: sticky;
+  top: calc(env(safe-area-inset-top, 0px) + 8px);
+  z-index: 20;
+  margin-bottom: 12px;
+  min-width: 112px;
+}
+
+/* 問題の「終了」と進み具合も上に残す */
+.quiz-bar {
+  position: sticky;
+  top: env(safe-area-inset-top, 0px);
+  z-index: 20;
+  background: var(--bg);
+  padding-top: 8px;
+  padding-bottom: 8px;
+}

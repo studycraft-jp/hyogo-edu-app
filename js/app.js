@@ -493,6 +493,65 @@
   }
 
   // ---------- タブ切替 ----------
+  // ----- 画面の履歴：端末の「戻る」やスワイプで、前の画面の同じ位置に戻る -----
+  const nav = { stack: [], i: 0 };
+
+  function screenKey() {
+    return [
+      ui.activeTab,
+      ui.activeTab === "practice" ? `${ui.practiceLawId || ""}/${ui.practiceSetId || ""}/${ui.quizSession ? "quiz" : ""}` : "",
+      ui.activeTab === "memorize" && ui.memReturnContext ? "from" : ""
+    ].join("|");
+  }
+
+  function navSave() {
+    const e = nav.stack[nav.i];
+    if (!e) return;
+    e.ui = Object.assign({}, ui);
+    e.y = window.scrollY;
+  }
+
+  function navInit() {
+    nav.stack = [{ ui: Object.assign({}, ui), y: 0 }];
+    nav.i = 0;
+    history.scrollRestoration = "manual";
+    history.replaceState({ i: 0 }, "");
+    window.addEventListener("popstate", (e) => {
+      const i = e.state && typeof e.state.i === "number" ? e.state.i : 0;
+      const entry = nav.stack[i];
+      navSave();
+      nav.i = entry ? i : 0;
+      const target = nav.stack[nav.i];
+      Object.assign(ui, target.ui);
+      switchTab(ui.activeTab);
+      window.scrollTo(0, target.y);
+    });
+  }
+
+  // 操作の前後で画面が変わったら、履歴を1つ積む
+  function navRun(fn) {
+    const before = screenKey();
+    navSave();
+    fn();
+    if (screenKey() === before) return;
+    nav.i += 1;
+    nav.stack.length = nav.i;
+    nav.stack.push({ ui: Object.assign({}, ui), y: 0 });
+    history.pushState({ i: nav.i }, "");
+    window.scrollTo(0, 0);
+  }
+
+  // 「戻る」系のボタン：履歴があれば前の画面へ
+  function navBack(skipQuiz) {
+    let n = 1;
+    if (skipQuiz) {
+      while (nav.i - n > 0 && nav.stack[nav.i - n].ui.quizSession) n += 1;
+    }
+    if (nav.i - n < 0) return false;
+    history.go(-n);
+    return true;
+  }
+
   function switchTab(tabName) {
     ui.activeTab = tabName;
     document.querySelectorAll(".view").forEach((v) => v.classList.remove("active"));
@@ -952,6 +1011,7 @@
     ui.memCardList = [];
     ui.memCardIdx = 0;
     ui.memSearch = "";
+    ui.memDone = false;
     ui.flashFlipped = false;
     ui.clozeRevealed = new Set();
     ui.clozeFullShown = false;
@@ -1050,7 +1110,7 @@
     const kihonTotal = CORE_KIHONHO_CARDS.length;
 
     const returnBtnHtml = ui.memReturnContext
-      ? `<button type="button" class="btn btn-sub btn-sm" style="margin-bottom:12px;" data-action="return-from-card">← ${escapeHtml(ui.memReturnContext.label || "問題の解説へ戻る")}</button>`
+      ? `<button type="button" class="btn btn-sub btn-sm back-btn" data-action="return-from-card">← ${escapeHtml(ui.memReturnContext.label || "解説に戻る")}</button>`
       : "";
 
     const isKihon = isLaw && ui.memFilter === "kihonho";
@@ -1342,6 +1402,20 @@
       `;
     }
 
+    if (ui.memDone && (ui.memMode === "flash" || ui.memMode === "cloze")) {
+      const count = (ui.memCardList.length > 0 ? ui.memCardList : getFilteredCards()).length;
+      bodyHtml = `
+        <div class="done-panel">
+          <div class="done-title">最後まで終わりました</div>
+          <div class="done-score">${count}枚</div>
+        </div>
+        <div class="btn-row">
+          <button type="button" class="btn btn-sub" data-action="mem-restart">最初からもう一度</button>
+          <button type="button" class="btn btn-navy" data-action="${ui.memReturnContext ? "return-from-card" : "mem-finish"}">${escapeHtml(ui.memReturnContext ? ui.memReturnContext.label || "解説に戻る" : "ホームへ")}</button>
+        </div>
+      `;
+    }
+
     container.innerHTML = headerHtml + bodyHtml;
 
     const subjectSelect = document.getElementById("memSubjectSelect");
@@ -1415,10 +1489,10 @@
         const setCards = ALL_CARDS.filter((c) => c.setId === activeSet.id);
         const g = activeSet.guide;
         const backAction = fieldSets.length > 1 ? "back-to-field-sets" : "back-to-law-list";
-        const backLabel = fieldSets.length > 1 ? `${law.name}のテーマ一覧に戻る` : "演習の一覧に戻る";
+        const backLabel = "← 戻る";
 
         container.innerHTML = `
-          <button type="button" class="btn btn-sub btn-sm" style="margin-bottom:12px;" data-action="${backAction}">${escapeHtml(backLabel)}</button>
+          <button type="button" class="btn btn-sub btn-sm back-btn" data-action="${backAction}">${escapeHtml(backLabel)}</button>
           <div style="display:flex; gap:6px; flex-wrap:wrap; margin-bottom:4px;">
             <span class="badge badge-navy">${escapeHtml(law.name)}</span>
             ${activeSet.recheck ? '<span class="badge badge-warn">試験前に最新を再確認</span>' : ""}
@@ -1486,7 +1560,7 @@
       if (fieldSets.length > 1) {
         const lawQuestions = ALL_QUESTIONS.filter((q) => q.lawId === law.id);
         container.innerHTML = `
-          <button type="button" class="btn btn-sub btn-sm" style="margin-bottom:12px;" data-action="back-to-law-list">演習の一覧に戻る</button>
+          <button type="button" class="btn btn-sub btn-sm back-btn" data-action="back-to-law-list">← 戻る</button>
           <h2 class="sec-head">${escapeHtml(law.name)}</h2>
           <p class="sec-sub">${escapeHtml(law.summary.lead)}</p>
 
@@ -1519,7 +1593,7 @@
       const lawCards = ALL_CARDS.filter((c) => c.lawId === law.id && (c.categoryId !== LAW_CATEGORY || c.cardType !== "compare"));
 
       container.innerHTML = `
-        <button type="button" class="btn btn-sub btn-sm" style="margin-bottom:12px;" data-action="back-to-law-list">演習の一覧に戻る</button>
+        <button type="button" class="btn btn-sub btn-sm back-btn" data-action="back-to-law-list">← 戻る</button>
         <h2 class="sec-head">${escapeHtml(law.name)}</h2>
         <p class="sec-sub">はじめて学ぶ方向けの3ステップです。上から順に進めるのがおすすめです。</p>
 
@@ -2082,9 +2156,26 @@
   }
 
   // ---------- グローバルクリック委譲 ----------
-  document.addEventListener("click", (e) => {
+  document.addEventListener("click", (e) => navRun(() => handleClick(e)));
+
+  function handleClick(e) {
     const tabBtn = e.target.closest(".tab-btn");
     if (tabBtn && tabBtn.dataset.tab) {
+      // いま開いているタブをもう一度押すと、そのタブの最初の画面へ
+      if (tabBtn.dataset.tab === ui.activeTab) {
+        if (ui.activeTab === "practice" && !ui.quizSession) {
+          ui.practiceLawId = null;
+          ui.practiceSetId = null;
+          renderPractice();
+        }
+        if (ui.activeTab === "memorize" && ui.memDone) {
+          ui.memDone = false;
+          ui.memCardIdx = 0;
+          renderMemorize();
+        }
+        window.scrollTo({ top: 0, behavior: "smooth" });
+        return;
+      }
       ui.memReturnContext = null;
       switchTab(tabBtn.dataset.tab);
       return;
@@ -2187,11 +2278,13 @@
         break;
 
       case "back-to-field-sets":
+        if (navBack()) return;
         ui.practiceSetId = null;
         renderPractice();
         break;
 
       case "back-to-law-list":
+        if (navBack()) return;
         ui.practiceLawId = null;
         ui.practiceSetId = null;
         renderPractice();
@@ -2263,6 +2356,20 @@
       }
 
       // 暗記タブ操作
+      case "mem-restart":
+        ui.memDone = false;
+        ui.memCardIdx = 0;
+        ui.flashFlipped = false;
+        ui.clozeRevealed = new Set();
+        ui.clozeFullShown = false;
+        renderMemorize();
+        break;
+
+      case "mem-finish":
+        ui.memDone = false;
+        switchTab("home");
+        break;
+
       case "mem-law": {
         const val = actEl.dataset.val;
         const mode = ui.memMode === "match" ? "list" : ui.memMode;
@@ -2289,6 +2396,7 @@
       }
 
       case "mem-filter":
+        ui.memDone = false;
         ui.memFilter = actEl.dataset.val;
         ui.memCardList = [];
         ui.memCardIdx = 0;
@@ -2299,6 +2407,7 @@
         break;
 
       case "mem-mode":
+        ui.memDone = false;
         ui.memMode = actEl.dataset.val;
         ui.memCardList = [];
         ui.memCardIdx = 0;
@@ -2341,6 +2450,7 @@
       }
 
       case "return-from-card": {
+        if (navBack()) return;
         const ret = ui.memReturnContext;
         ui.memReturnContext = null;
         switchTab(ret ? ret.tab : "practice");
@@ -2410,12 +2520,16 @@
           ui.clozeRevealed = new Set();
           ui.clozeFullShown = false;
           window.scrollTo(0, 0);
+        } else {
+          ui.memDone = true;
+          window.scrollTo(0, 0);
         }
         renderMemorize();
         break;
       }
 
       case "mem-prev":
+        ui.memDone = false;
         if (ui.memCardIdx > 0) {
           ui.memCardIdx -= 1;
           ui.flashFlipped = false;
@@ -2526,6 +2640,7 @@
       }
 
       case "close-quiz": {
+        if (navBack(true)) return;
         const ret = ui.quizSession ? ui.quizSession.returnTab : "practice";
         ui.quizSession = null;
         switchTab(ret);
@@ -2573,7 +2688,7 @@
         );
         break;
     }
-  });
+  }
 
   // モーダルボタン
   document.getElementById("modalCancelBtn").addEventListener("click", closeModal);
@@ -2625,5 +2740,7 @@
   // 初期化
   applyTheme();
   renderActiveTab();
+  navInit();
+  document.addEventListener("touchstart", () => {}, { passive: true });
   registerServiceWorker();
 })();
