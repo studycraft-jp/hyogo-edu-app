@@ -700,6 +700,7 @@ a {
 }
 
 .kw-mark {
+  color: var(--ink);
   background: var(--kw-bg);
   border-bottom: 2px solid var(--kw-border);
   padding: 1px 4px;
@@ -1168,13 +1169,13 @@ a {
 }
 
 .focus-card {
+  min-width: 0;
   background: var(--surface);
   border: 2px solid var(--line);
   border-radius: 14px;
   padding: 14px;
   text-align: left;
   width: 100%;
-  cursor: pointer;
 }
 
 .focus-card-head {
@@ -1265,3 +1266,37 @@ a {
   cursor: pointer;
   color: var(--ink);
 }
+
+/* 暗記：2法令の切り替え */
+.law-switch { margin-bottom: 8px; }
+.other-select { width: 100%; margin-bottom: 12px; font-size: 14px; }
+.mode-row { gap: 6px; }
+.mode-row .seg-btn { flex: 1 1 auto; padding: 9px 8px; }
+
+/* 下に固定する操作列（覚えた・次の問題へ） */
+.action-dock {
+  position: fixed;
+  left: 0;
+  right: 0;
+  bottom: calc(64px + env(safe-area-inset-bottom, 0px));
+  z-index: 25;
+  display: grid;
+  grid-template-columns: 48px minmax(0, 1fr) minmax(0, 1fr) 48px;
+  gap: 8px;
+  padding: 8px max(12px, calc((100% - 616px) / 2)) 10px;
+  background: var(--bg);
+  border-top: 2px solid var(--line);
+}
+.action-dock.is-single { grid-template-columns: minmax(0, 1fr); }
+.action-dock .btn { padding-left: 6px; padding-right: 6px; }
+.action-dock .dock-nav { font-size: 24px; }
+.view:has(.action-dock) { padding-bottom: 84px; }
+body:has(.view.active .action-dock) .toast { bottom: calc(160px + env(safe-area-inset-bottom, 0px)); }
+
+/* カード裏の「くわしく見る」 */
+.card-more { margin-top: 12px; border-top: 2px solid var(--line); }
+.card-more > summary { cursor: pointer; padding: 12px 0; font-weight: 800; color: var(--navy); }
+
+/* 長いキーワードとボタンは折り返す */
+.card .badge { max-width: 100%; white-space: normal; border-radius: 12px; text-align: left; }
+.cross-link-list .btn { white-space: normal; text-align: left; min-width: 0; max-width: 100%; }
