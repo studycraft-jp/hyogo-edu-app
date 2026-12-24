@@ -773,8 +773,27 @@
       </div>
 
       <h2 class="sec-head">勉強の順序ガイド（${guideDoneCount}/${STUDY_GUIDE_STEPS.length} 済）</h2>
-      <p class="sec-sub">上から順に進めると、教育基本法と学施規のつながりが自然にわかります。終わったステップには「済」が付きます。</p>
-      <ul class="guide-list">${guideStepsHtml}</ul>
+      ${(() => {
+        const nextStep = STUDY_GUIDE_STEPS.find((s) => !isGuideStepDone(s)) || STUDY_GUIDE_STEPS[STUDY_GUIDE_STEPS.length - 1];
+        const nextHasSet = nextStep.setId && SET_MAP.has(nextStep.setId);
+        const nextHasCard = nextStep.cardId && CARD_MAP.has(nextStep.cardId);
+        return `
+          <div class="guide-item" style="margin-bottom:8px;">
+            <div class="guide-top">
+              <div class="guide-step-title">次のおすすめ：${nextStep.no}. ${escapeHtml(nextStep.title)}</div>
+              <span class="badge badge-navy">${guideDoneCount === STUDY_GUIDE_STEPS.length ? "全済" : "次"}</span>
+            </div>
+            <div class="guide-actions">
+              ${nextHasCard ? `<button type="button" class="btn btn-sub btn-sm" data-action="guide-to-card" data-card-id="${nextStep.cardId}">暗記カード</button>` : ""}
+              <button type="button" class="btn btn-navy btn-sm" data-action="guide-to-quiz" data-law="${nextStep.lawId}" data-set="${nextHasSet ? nextStep.setId : ""}">問題へ</button>
+            </div>
+          </div>
+        `;
+      })()}
+      <details class="other-fields-details">
+        <summary>全${STUDY_GUIDE_STEPS.length}ステップの一覧を開く／閉じる（${guideDoneCount}/${STUDY_GUIDE_STEPS.length} 済）</summary>
+        <ul class="guide-list" style="margin-top:10px; margin-bottom:0;">${guideStepsHtml}</ul>
+      </details>
 
       <details class="other-fields-details">
         <summary>その他の分野の進み具合を見る（演習・暗記タブからも選べます）</summary>
@@ -1037,8 +1056,18 @@
         <b>「チェック」とは：</b>「まだあやしい・もう一度見たい」の印です。チェックを付けたカードは、復習タブに自動で入ります。
       </div>
 
-      <div class="segments" role="tablist" aria-label="分野の切り替え">
-        ${CATEGORIES.map((cat) => `<button type="button" class="seg-btn ${ui.memSubject === cat.id ? "active" : ""}" data-action="mem-subject" data-val="${cat.id}">${escapeHtml(cat.name)}</button>`).join("")}
+      <div class="form-group" style="margin-bottom:12px;">
+        <label class="form-label" for="memSubjectSelect">分野を選ぶ（選択メニュー）</label>
+        <select id="memSubjectSelect" class="input-box" style="width:100%;" aria-label="分野の切り替え">
+          <optgroup label="今のメイン">
+            ${CATEGORIES.filter((cat) => cat.id === LAW_CATEGORY || cat.id === "gakushiki")
+              .map((cat) => `<option value="${cat.id}" ${ui.memSubject === cat.id ? "selected" : ""}>${escapeHtml(cat.name)}</option>`).join("")}
+          </optgroup>
+          <optgroup label="その他の分野">
+            ${CATEGORIES.filter((cat) => cat.id !== LAW_CATEGORY && cat.id !== "gakushiki")
+              .map((cat) => `<option value="${cat.id}" ${ui.memSubject === cat.id ? "selected" : ""}>${escapeHtml(cat.name)}</option>`).join("")}
+          </optgroup>
+        </select>
       </div>
 
       <div class="segments" role="tablist" aria-label="カードの切り替え">
@@ -1309,6 +1338,14 @@
     }
 
     container.innerHTML = headerHtml + bodyHtml;
+
+    const subjectSelect = document.getElementById("memSubjectSelect");
+    if (subjectSelect) {
+      subjectSelect.addEventListener("change", (e) => {
+        setMemSubject(e.target.value);
+        renderMemorize();
+      });
+    }
 
     const searchInput = document.getElementById("memSearchInput");
     if (searchInput) {
