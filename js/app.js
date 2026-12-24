@@ -1,0 +1,1858 @@
+/* 兵庫県・小学校教員採用試験 勉強アプリ（試作版）本体
+ * 外部ライブラリ不使用・端末内保存（localStorage）・オフラインPWA対応
+ */
+(function () {
+  "use strict";
+
+  const STORAGE_KEY = "hyogo_kyosai_state_v1";
+  const BACKUP_SCHEMA_VERSION = 1;
+  const REVIEW_INTERVALS = [1, 3, 7, 14]; // 日数：1日後・3日後・7日後・14日後
+
+  const SUBJECTS = window.HYOGO_SUBJECTS;
+  const ALL_CARDS = [
+    ...(window.HYOGO_CARDS_KIHONHO || []),
+    ...(window.HYOGO_CARDS_OTHER || [])
+  ];
+  const ALL_QUESTIONS = window.HYOGO_QUESTIONS_LAW || [];
+
+  const CARD_MAP = new Map(ALL_CARDS.map((c) => [c.id, c]));
+  const QUESTION_MAP = new Map(ALL_QUESTIONS.map((q) => [q.id, q]));
+  const LAW_MAP = new Map(SUBJECTS.laws.map((l) => [l.id, l]));
+  const CORE_KIHONHO_CARDS = ALL_CARDS.filter((c) => c.isCoreKihonho);
+
+  // ---------- 日付ユーティリティ（ローカル日付 YYYY-MM-DD） ----------
+  function getTodayStr() {
+    const d = new Date();
+    return formatDateStr(d);
+  }
+
+  function formatDateStr(d) {
+    const y = d.getFullYear();
+    const m = String(d.getMonth() + 1).padStart(2, "0");
+    const day = String(d.getDate()).padStart(2, "0");
+    return `${y}-${m}-${day}`;
+  }
+
+  function addDays(dateStr, days) {
+    const [y, m, d] = dateStr.split("-").map(Number);
+    const dt = new Date(y, m - 1, d);
+    dt.setDate(dt.getDate() + days);
+    return formatDateStr(dt);
+  }
+
+  function diffDays(fromStr, toStr) {
+    const [y1, m1, d1] = fromStr.split("-").map(Number);
+    const [y2, m2, d2] = toStr.split("-").map(Number);
+    const t1 = new Date(y1, m1 - 1, d1).getTime();
+    const t2 = new Date(y2, m2 - 1, d2).getTime();
+    return Math.round((t2 - t1) / 86400000);
+  }
+
+  function escapeHtml(str) {
+    return String(str)
+      .replace(/&/g, "&amp;")
+      .replace(/</g, "&lt;")
+      .replace(/>/g, "&gt;")
+      .replace(/"/g, "&quot;")
+      .replace(/'/g, "&#39;");
+  }
+
+  // ---------- 状態管理 ----------
+  function createDefaultState() {
+    return {
+      schemaVersion: BACKUP_SCHEMA_VERSION,
+      settings: {
+        examDate: "", // 初期値は未設定（勝手な日付を入れない）
+        dailyQuestions: 5, // 初期値5問
+        dailyCards: 5, // 初期値5枚
+        theme: "auto"
+      },
+      questionRecords: {}, // { [qId]: { attempts, correct, lastResult, lastAnsweredAt, reviewStep, nextReviewDate } }
+      cardRecords: {}, // { [cardId]: { status: 'unlearned'|'check'|'learned', reviews, lastReviewedAt, reviewStep, nextReviewDate } }
+      dailyLog: {} // { [YYYY-MM-DD]: { questionsDone, cardsDone } }
+    };
+  }
+
+  function loadState() {
+    try {
+      const raw = localStorage.getItem(STORAGE_KEY);
+      if (!raw) return createDefaultState();
+      const parsed = JSON.parse(raw);
+      return normalizeState(parsed);
+    } catch (e) {
+      return createDefaultState();
+    }
+  }
+
+  function normalizeState(obj) {
+    const def = createDefaultState();
+    if (!obj || typeof obj !== "object") return def;
+    const s = obj.settings && typeof obj.settings === "object" ? obj.settings : {};
+    const dq = Number(s.dailyQuestions);
+    const dc = Number(s.dailyCards);
+    return {
+      schemaVersion: BACKUP_SCHEMA_VERSION,
+      settings: {
+        examDate: typeof s.examDate === "string" && /^\d{4}-\d{2}-\d{2}$/.test(s.examDate) ? s.examDate : "",
+        dailyQuestions: Number.isInteger(dq) && dq >= 1 && dq <= 30 ? dq : 5,
+        dailyCards: Number.isInteger(dc) && dc >= 1 && dc <= 30 ? dc : 5,
+        theme: ["auto", "light", "dark"].includes(s.theme) ? s.theme : "auto"
+      },
+      questionRecords: obj.questionRecords && typeof obj.questionRecords === "object" ? obj.questionRecords : {},
+      cardRecords: obj.cardRecords && typeof obj.cardRecords === "object" ? obj.cardRecords : {},
+      dailyLog: obj.dailyLog && typeof obj.dailyLog === "object" ? obj.dailyLog : {}
+    };
+  }
+
+  let state = loadState();
+
+  function saveState() {
+    try {
+      localStorage.setItem(STORAGE_KEY, JSON.stringify(state));
+    } catch (e) {
+      showToast("保存できませんでした。端末の空き容量を確認してください。");
+    }
+  }
+
+  function applyTheme() {
+    const root = document.documentElement;
+    if (state.settings.theme === "light" || state.settings.theme === "dark") {
+      root.setAttribute("data-theme", state.settings.theme);
+    } else {
+      root.removeAttribute("data-theme");
+    }
+  }
+
+  // ---------- 学習記録・復習ロジック ----------
+  function getTodayLog() {
+    const today = getTodayStr();
+    if (!state.dailyLog[today]) {
+      state.dailyLog[today] = { questionsDone: 0, cardsDone: 0 };
+    }
+    return state.dailyLog[today];
+  }
+
+  function getDueQuestions() {
+    const today = getTodayStr();
+    return ALL_QUESTIONS.filter((q) => {
+      const rec = state.questionRecords[q.id];
+      return rec && rec.nextReviewDate && rec.nextReviewDate <= today;
+    });
+  }
+
+  function getDueCards() {
+    const today = getTodayStr();
+    return ALL_CARDS.filter((c) => {
+      const rec = state.cardRecords[c.id];
+      return rec && rec.nextReviewDate && rec.nextReviewDate <= today;
+    });
+  }
+
+  function recordQuestionAnswer(q, isCorrect, isDontKnow) {
+    const today = getTodayStr();
+    const prev = state.questionRecords[q.id] || {
+      attempts: 0,
+      correct: 0,
+      lastResult: null,
+      lastAnsweredAt: null,
+      reviewStep: -1,
+      nextReviewDate: null
+    };
+    const next = { ...prev };
+    next.attempts += 1;
+    next.lastAnsweredAt = today;
+
+    if (isCorrect) {
+      next.correct += 1;
+      next.lastResult = "correct";
+      // 復習に入っていた問題なら次の間隔へ進める（1→3→7→14日）
+      if (prev.nextReviewDate) {
+        const nextStep = Math.min((prev.reviewStep >= 0 ? prev.reviewStep + 1 : 0), REVIEW_INTERVALS.length - 1);
+        next.reviewStep = nextStep;
+        next.nextReviewDate = addDays(today, REVIEW_INTERVALS[nextStep]);
+      }
+    } else {
+      next.lastResult = isDontKnow ? "dontknow" : "wrong";
+      // 間違えたら最初（1日後）に戻す
+      next.reviewStep = 0;
+      next.nextReviewDate = addDays(today, REVIEW_INTERVALS[0]);
+
+      // 間違えた問題の条文を暗記カードの復習にも入れる
+      if (q.cardId && CARD_MAP.has(q.cardId)) {
+        const cPrev = state.cardRecords[q.cardId] || {
+          status: "unlearned",
+          reviews: 0,
+          lastReviewedAt: null,
+          reviewStep: -1,
+          nextReviewDate: null
+        };
+        state.cardRecords[q.cardId] = {
+          ...cPrev,
+          status: "check",
+          reviewStep: 0,
+          nextReviewDate: addDays(today, REVIEW_INTERVALS[0])
+        };
+      }
+    }
+
+    state.questionRecords[q.id] = next;
+    const log = getTodayLog();
+    log.questionsDone += 1;
+    saveState();
+    updateReviewBadge();
+  }
+
+  function recordCardResult(cardId, result) {
+    // result: 'learned' | 'check'
+    const today = getTodayStr();
+    const prev = state.cardRecords[cardId] || {
+      status: "unlearned",
+      reviews: 0,
+      lastReviewedAt: null,
+      reviewStep: -1,
+      nextReviewDate: null
+    };
+    const next = { ...prev };
+    next.reviews += 1;
+    next.lastReviewedAt = today;
+
+    if (result === "learned") {
+      next.status = "learned";
+      const nextStep = prev.status === "learned" && prev.reviewStep >= 0
+        ? Math.min(prev.reviewStep + 1, REVIEW_INTERVALS.length - 1)
+        : 0;
+      next.reviewStep = nextStep;
+      next.nextReviewDate = addDays(today, REVIEW_INTERVALS[nextStep]);
+    } else {
+      next.status = "check";
+      next.reviewStep = 0;
+      next.nextReviewDate = addDays(today, REVIEW_INTERVALS[0]);
+    }
+
+    state.cardRecords[cardId] = next;
+    const log = getTodayLog();
+    log.cardsDone += 1;
+    saveState();
+    updateReviewBadge();
+  }
+
+  function getCardStatus(cardId) {
+    const rec = state.cardRecords[cardId];
+    return rec ? rec.status : "unlearned";
+  }
+
+  function getKihonhoMasteredCount() {
+    return CORE_KIHONHO_CARDS.filter((c) => getCardStatus(c.id) === "learned").length;
+  }
+
+  function getTodayQueueQuestions() {
+    const limit = state.settings.dailyQuestions;
+    const due = getDueQuestions();
+    const dueIds = new Set(due.map((q) => q.id));
+    const unseen = ALL_QUESTIONS.filter((q) => !state.questionRecords[q.id] && !dueIds.has(q.id));
+    const rest = ALL_QUESTIONS.filter((q) => state.questionRecords[q.id] && !dueIds.has(q.id));
+    return [...due, ...unseen, ...rest].slice(0, limit);
+  }
+
+  function getTodayQueueCards() {
+    const limit = state.settings.dailyCards;
+    const due = getDueCards();
+    const dueIds = new Set(due.map((c) => c.id));
+    const check = ALL_CARDS.filter((c) => getCardStatus(c.id) === "check" && !dueIds.has(c.id));
+    const checkIds = new Set(check.map((c) => c.id));
+    const unseen = ALL_CARDS.filter((c) => getCardStatus(c.id) === "unlearned" && !dueIds.has(c.id) && !checkIds.has(c.id));
+    const rest = ALL_CARDS.filter((c) => !dueIds.has(c.id) && !checkIds.has(c.id) && getCardStatus(c.id) === "learned");
+    return [...due, ...check, ...unseen, ...rest].slice(0, limit);
+  }
+
+  // ---------- UI状態 ----------
+  const ui = {
+    activeTab: "home",
+    // 暗記タブ状態
+    memFilter: "kihonho", // 'kihonho' | 'other' | 'compare'
+    memMode: "list", // 'list' | 'flash' | 'cloze' | 'numquiz'
+    memSearch: "",
+    memCardList: [],
+    memCardIdx: 0,
+    flashFlipped: false,
+    flashFrontType: "title", // 'title' | 'blank'
+    clozeLevel: 1, // 1 | 2 | 3
+    clozeRevealed: new Set(),
+    clozeFullShown: false,
+    numQuizDir: "title_to_no", // 'title_to_no' | 'no_to_title' | 'kw_to_no'
+    numQuizItem: null,
+    numQuizAnswered: null,
+    memReturnContext: null, // 解説から暗記カードに飛んだときの戻り先
+
+    // 演習・クイズ状態
+    practiceLawId: null, // null=法令選択, lawId=3ステップ画面
+    quizSession: null // { title, questions, idx, selected, isDontKnow, correctCount, returnTab }
+  };
+
+  // ---------- トースト＆モーダル ----------
+  let toastTimer = null;
+  function showToast(msg) {
+    const el = document.getElementById("toast");
+    el.textContent = msg;
+    el.hidden = false;
+    clearTimeout(toastTimer);
+    toastTimer = setTimeout(() => {
+      el.hidden = true;
+    }, 2600);
+  }
+
+  let modalConfirmHandler = null;
+  function openModal(title, body, confirmText, onConfirm) {
+    document.getElementById("modalTitle").textContent = title;
+    document.getElementById("modalBody").textContent = body;
+    document.getElementById("modalConfirmBtn").textContent = confirmText || "実行する";
+    modalConfirmHandler = onConfirm;
+    document.getElementById("modalBackdrop").hidden = false;
+  }
+
+  function closeModal() {
+    document.getElementById("modalBackdrop").hidden = true;
+    modalConfirmHandler = null;
+  }
+
+  // ---------- タブ切替 ----------
+  function switchTab(tabName) {
+    ui.activeTab = tabName;
+    document.querySelectorAll(".view").forEach((v) => v.classList.remove("active"));
+    const target = document.getElementById(`view-${tabName}`);
+    if (target) target.classList.add("active");
+
+    document.querySelectorAll(".tab-btn").forEach((btn) => {
+      const active = btn.dataset.tab === tabName;
+      btn.classList.toggle("active", active);
+      if (active) btn.setAttribute("aria-current", "page");
+      else btn.removeAttribute("aria-current");
+    });
+
+    window.scrollTo({ top: 0, behavior: "instant" });
+    renderActiveTab();
+  }
+
+  function updateReviewBadge() {
+    const count = getDueQuestions().length + getDueCards().length;
+    const badge = document.getElementById("reviewBadge");
+    if (count > 0) {
+      badge.textContent = String(count);
+      badge.hidden = false;
+    } else {
+      badge.hidden = true;
+    }
+  }
+
+  function renderActiveTab() {
+    updateReviewBadge();
+    if (ui.activeTab === "home") renderHome();
+    else if (ui.activeTab === "memorize") renderMemorize();
+    else if (ui.activeTab === "practice") renderPractice();
+    else if (ui.activeTab === "review") renderReview();
+    else if (ui.activeTab === "record") renderRecord();
+  }
+
+  // =========================================================================
+  // 1. ホーム画面
+  // =========================================================================
+  function renderHome() {
+    const container = document.getElementById("view-home");
+    const today = getTodayStr();
+    const log = getTodayLog();
+    const dueQ = getDueQuestions();
+    const dueC = getDueCards();
+
+    const targetQ = state.settings.dailyQuestions;
+    const targetC = state.settings.dailyCards;
+    const doneTotal = Math.min(log.questionsDone, targetQ) + Math.min(log.cardsDone, targetC);
+    const targetTotal = targetQ + targetC;
+    const pct = targetTotal > 0 ? Math.min(100, Math.round((doneTotal / targetTotal) * 100)) : 0;
+    const r = 36;
+    const circ = 2 * Math.PI * r;
+    const dashOffset = circ * (1 - pct / 100);
+
+    // 試験日カウントダウン
+    let countdownHtml = "";
+    if (!state.settings.examDate) {
+      countdownHtml = `
+        <div class="countdown-bar">
+          <div class="countdown-main">
+            <div class="countdown-days">試験日：未設定</div>
+            <div class="countdown-sub">兵庫県（神戸市以外）・小学校区分</div>
+          </div>
+          <button type="button" class="btn btn-sub btn-sm" data-action="go-settings">設定する</button>
+        </div>
+      `;
+    } else {
+      const rem = diffDays(today, state.settings.examDate);
+      const label = rem > 0 ? `あと ${rem} 日` : rem === 0 ? "試験当日" : `試験日から ${Math.abs(rem)} 日経過`;
+      countdownHtml = `
+        <div class="countdown-bar">
+          <div class="countdown-main">
+            <div class="countdown-days ${rem <= 30 && rem >= 0 ? "is-red" : ""}">${escapeHtml(label)}</div>
+            <div class="countdown-sub">設定日：${escapeHtml(state.settings.examDate)}（兵庫県・小学校）</div>
+          </div>
+          <button type="button" class="btn btn-sub btn-sm" data-action="go-settings">変更</button>
+        </div>
+      `;
+    }
+
+    const kihonLearned = getKihonhoMasteredCount();
+    const kihonTotal = CORE_KIHONHO_CARDS.length;
+
+    // 分野別（法令別）の集計
+    const lawRowsHtml = SUBJECTS.laws.map((law) => {
+      const qs = ALL_QUESTIONS.filter((q) => q.lawId === law.id);
+      const solved = qs.filter((q) => state.questionRecords[q.id]).length;
+      let attempts = 0;
+      let correct = 0;
+      qs.forEach((q) => {
+        const r = state.questionRecords[q.id];
+        if (r) {
+          attempts += r.attempts;
+          correct += r.correct;
+        }
+      });
+      const acc = attempts > 0 ? `${Math.round((correct / attempts) * 100)}%` : "未挑戦";
+      const cards = ALL_CARDS.filter((c) => c.lawId === law.id && c.cardType !== "compare");
+      const learnedCards = cards.filter((c) => getCardStatus(c.id) === "learned").length;
+      const barPct = qs.length > 0 ? Math.round((solved / qs.length) * 100) : 0;
+
+      return `
+        <li>
+          <button type="button" class="flat-row" data-action="open-law-practice" data-law="${law.id}">
+            <div>
+              <div class="flat-title">${escapeHtml(law.name)}</div>
+              <div class="flat-meta">問題 ${solved}/${qs.length}問・暗記 ${learnedCards}/${cards.length}枚</div>
+            </div>
+            <div class="flat-right">
+              <span class="badge ${attempts > 0 && correct / attempts >= 0.8 ? "badge-ok" : ""}">正答率 ${acc}</span>
+            </div>
+            <div class="prog-bar"><span class="${barPct === 100 ? "is-ok" : ""}" style="width:${barPct}%"></span></div>
+          </button>
+        </li>
+      `;
+    }).join("");
+
+    // 将来追加予定の分野
+    const futureRowsHtml = SUBJECTS.categories
+      .filter((c) => !c.active)
+      .map((c) => `
+        <li>
+          <div class="flat-row">
+            <div>
+              <div class="flat-title">${escapeHtml(c.name)}</div>
+              <div class="flat-meta">${escapeHtml(c.note)}</div>
+            </div>
+            <span class="badge">準備中</span>
+          </div>
+        </li>
+      `).join("");
+
+    container.innerHTML = `
+      ${countdownHtml}
+
+      <h2 class="sec-head">今日やること</h2>
+      <div class="today-box">
+        <div class="ring-wrap" aria-label="今日の進み具合 ${pct}%">
+          <svg class="ring-svg" viewBox="0 0 88 88">
+            <circle class="ring-track" cx="44" cy="44" r="${r}"></circle>
+            <circle class="ring-fill" cx="44" cy="44" r="${r}"
+              stroke-dasharray="${circ.toFixed(1)}"
+              stroke-dashoffset="${dashOffset.toFixed(1)}"></circle>
+          </svg>
+          <div class="ring-center">
+            <span class="ring-val">${pct}%</span>
+            <span class="ring-lbl">${doneTotal}/${targetTotal}</span>
+          </div>
+        </div>
+        <div class="today-info">
+          <div class="today-line">
+            <span>今日の問題（復習優先）</span>
+            <b>${log.questionsDone} / ${targetQ}問</b>
+          </div>
+          <div class="today-line">
+            <span>今日の暗記（復習優先）</span>
+            <b>${log.cardsDone} / ${targetC}枚</b>
+          </div>
+          <div class="flat-meta">
+            期限の復習：問題 ${dueQ.length}問・暗記 ${dueC.length}枚
+          </div>
+        </div>
+      </div>
+
+      <div class="btn-row" style="margin-bottom: 10px;">
+        <button type="button" class="btn btn-primary" data-action="start-today-quiz">今日の問題へ</button>
+        <button type="button" class="btn btn-navy" data-action="start-today-cards">今日の暗記へ</button>
+      </div>
+
+      <h2 class="sec-head">教育基本法の進み具合</h2>
+      <div class="card">
+        <div style="display:flex; justify-content:space-between; align-items:baseline; gap:8px; margin-bottom:8px;">
+          <b>前文＋第1条〜第18条</b>
+          <span style="font-size:20px; font-weight:800; color:var(--navy);">${kihonLearned} / ${kihonTotal} 条</span>
+        </div>
+        <div class="prog-bar" style="margin-bottom:12px;">
+          <span class="${kihonLearned === kihonTotal ? "is-ok" : ""}" style="width:${Math.round((kihonLearned / kihonTotal) * 100)}%"></span>
+        </div>
+        <button type="button" class="btn btn-sub btn-block btn-sm" data-action="go-kihonho">教育基本法を覚える</button>
+      </div>
+
+      <h2 class="sec-head">教育法規（法令別）</h2>
+      <ul class="flat-list">${lawRowsHtml}</ul>
+
+      <h2 class="sec-head">今後追加予定の分野</h2>
+      <p class="sec-sub">試作版は教育法規のみです。あとから以下の分野を追加できる作りになっています。</p>
+      <ul class="flat-list">${futureRowsHtml}</ul>
+    `;
+  }
+
+  // =========================================================================
+  // 2. 暗記画面
+  // =========================================================================
+  function getFilteredCards() {
+    let list = [];
+    if (ui.memFilter === "kihonho") {
+      list = ALL_CARDS.filter((c) => c.lawId === "kihonho" && c.cardType !== "compare");
+    } else if (ui.memFilter === "compare") {
+      list = ALL_CARDS.filter((c) => c.cardType === "compare");
+    } else {
+      list = ALL_CARDS.filter((c) => c.lawId !== "kihonho");
+    }
+
+    const q = ui.memSearch.trim();
+    if (q) {
+      list = list.filter((c) => {
+        const hay = [
+          c.articleNo,
+          c.title,
+          c.oneLine,
+          c.lawName,
+          ...(c.keywords || []),
+          ...(c.textSegments || [])
+        ].join(" ");
+        return hay.includes(q);
+      });
+    }
+    return list;
+  }
+
+  function renderHighlightedText(segments) {
+    return segments
+      .map((seg) => {
+        const html = escapeHtml(seg).replace(/\{\{(.+?)\}\}/g, '<mark class="kw-mark">$1</mark>');
+        return `<p class="article-para">${html}</p>`;
+      })
+      .join("");
+  }
+
+  function renderClozeText(card, level) {
+    // レベル1: 最初の1〜2キーワードを隠す / レベル2: すべてのキーワードを隠す / レベル3: ほぼ全文を隠す
+    if (level === 3) {
+      if (ui.clozeFullShown) {
+        return `
+          <div class="cloze-full-box" data-action="toggle-cloze-full">
+            <div class="article-text">${renderHighlightedText(card.textSegments)}</div>
+            <div class="flat-meta" style="text-align:center; margin-top:8px;">タップで再び隠す</div>
+          </div>
+        `;
+      }
+      return `
+        <div class="cloze-full-box" data-action="toggle-cloze-full">
+          <div class="cloze-full-mask">
+            条文を頭の中で思い出してからタップしてください<br>
+            <span style="font-size:13px; color:var(--ink-soft);">ヒント：${escapeHtml(card.oneLine)}</span>
+          </div>
+        </div>
+      `;
+    }
+
+    let kwIndex = 0;
+    const htmlParas = card.textSegments.map((seg) => {
+      const replaced = escapeHtml(seg).replace(/\{\{(.+?)\}\}/g, (_, word) => {
+        const idx = kwIndex++;
+        const shouldHide = level === 2 || idx === 0;
+        if (!shouldHide) {
+          return `<mark class="kw-mark">${word}</mark>`;
+        }
+        const isRev = ui.clozeRevealed.has(idx);
+        return `<button type="button" class="cloze-blank ${isRev ? "revealed" : ""}" data-action="toggle-cloze-blank" data-idx="${idx}" aria-pressed="${isRev}">${word}</button>`;
+      });
+      return `<p class="article-para">${replaced}</p>`;
+    });
+    return `<div class="article-text">${htmlParas.join("")}</div>`;
+  }
+
+  function buildNumberQuizQuestion() {
+    const pool = CORE_KIHONHO_CARDS;
+    const correctCard = pool[Math.floor(Math.random() * pool.length)];
+    const others = pool.filter((c) => c.id !== correctCard.id);
+    // シャッフルして3つ選ぶ
+    for (let i = others.length - 1; i > 0; i--) {
+      const j = Math.floor(Math.random() * (i + 1));
+      [others[i], others[j]] = [others[j], others[i]];
+    }
+    const choicesCards = [correctCard, ...others.slice(0, 3)];
+    for (let i = choicesCards.length - 1; i > 0; i--) {
+      const j = Math.floor(Math.random() * (i + 1));
+      [choicesCards[i], choicesCards[j]] = [choicesCards[j], choicesCards[i]];
+    }
+
+    const dir = ui.numQuizDir;
+    let prompt = "";
+    let choices = [];
+    if (dir === "title_to_no") {
+      prompt = `見出し「${correctCard.title}」は、教育基本法のどれか？`;
+      choices = choicesCards.map((c) => ({ id: c.id, label: c.articleNo }));
+    } else if (dir === "no_to_title") {
+      prompt = `教育基本法「${correctCard.articleNo}」の見出しはどれか？`;
+      choices = choicesCards.map((c) => ({ id: c.id, label: c.title }));
+    } else {
+      const kw = correctCard.keywords[0] || correctCard.title;
+      prompt = `キーワード「${kw}」が出てくるのは、教育基本法のどれか？`;
+      choices = choicesCards.map((c) => ({ id: c.id, label: `${c.articleNo}（${c.title}）` }));
+    }
+
+    ui.numQuizItem = {
+      correctId: correctCard.id,
+      card: correctCard,
+      prompt,
+      choices
+    };
+    ui.numQuizAnswered = null;
+  }
+
+  function statusBadgeHtml(status) {
+    if (status === "learned") return '<span class="badge badge-ok">覚えた</span>';
+    if (status === "check") return '<span class="badge badge-warn">チェック</span>';
+    return '<span class="badge">未学習</span>';
+  }
+
+  function renderMemorize() {
+    const container = document.getElementById("view-memorize");
+    const kihonLearned = getKihonhoMasteredCount();
+    const kihonTotal = CORE_KIHONHO_CARDS.length;
+
+    const returnBtnHtml = ui.memReturnContext
+      ? `<button type="button" class="btn btn-sub btn-sm" style="margin-bottom:12px;" data-action="return-from-card">問題の解説へ戻る</button>`
+      : "";
+
+    const headerHtml = `
+      ${returnBtnHtml}
+      <div style="display:flex; justify-content:space-between; align-items:baseline; gap:8px; flex-wrap:wrap;">
+        <h2 class="sec-head" style="margin-top:4px;">暗記カード</h2>
+        <span class="badge badge-navy">教育基本法 ${kihonLearned}/${kihonTotal}条 覚えた</span>
+      </div>
+      <div class="info-box">
+        <b>「チェック」とは：</b>「まだあやしい・もう一度見たい」の印です。チェックを付けたカードは、復習タブに自動で入ります。
+      </div>
+
+      <div class="segments" role="tablist" aria-label="法令の切り替え">
+        <button type="button" class="seg-btn ${ui.memFilter === "kihonho" ? "active" : ""}" data-action="mem-filter" data-val="kihonho">教育基本法</button>
+        <button type="button" class="seg-btn ${ui.memFilter === "other" ? "active" : ""}" data-action="mem-filter" data-val="other">その他法令</button>
+        <button type="button" class="seg-btn ${ui.memFilter === "compare" ? "active" : ""}" data-action="mem-filter" data-val="compare">比較カード</button>
+      </div>
+
+      <div class="segments" role="tablist" aria-label="覚え方の切り替え">
+        <button type="button" class="seg-btn ${ui.memMode === "list" ? "active" : ""}" data-action="mem-mode" data-val="list">一覧</button>
+        <button type="button" class="seg-btn ${ui.memMode === "flash" ? "active" : ""}" data-action="mem-mode" data-val="flash">フラッシュカード</button>
+        <button type="button" class="seg-btn ${ui.memMode === "cloze" ? "active" : ""}" data-action="mem-mode" data-val="cloze">段階的な穴埋め</button>
+        <button type="button" class="seg-btn ${ui.memMode === "numquiz" ? "active" : ""}" data-action="mem-mode" data-val="numquiz">条番号当て</button>
+      </div>
+    `;
+
+    let bodyHtml = "";
+
+    if (ui.memMode === "list") {
+      const cards = getFilteredCards();
+      const structureHtml = ui.memFilter === "kihonho" && !ui.memSearch.trim()
+        ? `
+          <h3 class="sec-head" style="font-size:17px;">教育基本法の全体構造</h3>
+          <div class="structure-list">
+            ${SUBJECTS.kihonhoStructure.map((st) => `
+              <div class="structure-item">
+                <b>${escapeHtml(st.title)}（${escapeHtml(st.range)}）</b>
+                <span>${escapeHtml(st.summary)}</span>
+              </div>
+            `).join("")}
+          </div>
+        `
+        : "";
+
+      // 章ごと（または法令ごと）にグルーピング
+      const groups = new Map();
+      cards.forEach((c) => {
+        const gKey = ui.memFilter === "other" ? c.lawName : c.chapter;
+        if (!groups.has(gKey)) groups.set(gKey, []);
+        groups.get(gKey).push(c);
+      });
+
+      let groupsHtml = "";
+      if (cards.length === 0) {
+        groupsHtml = `<div class="card">該当するカードが見つかりませんでした。</div>`;
+      } else {
+        groups.forEach((list, gTitle) => {
+          groupsHtml += `<h3 class="sec-head" style="font-size:17px;">${escapeHtml(gTitle)}</h3>`;
+          groupsHtml += `<ul class="flat-list">`;
+          list.forEach((c) => {
+            const st = getCardStatus(c.id);
+            groupsHtml += `
+              <li>
+                <button type="button" class="flat-row" data-action="open-card-detail" data-card-id="${c.id}">
+                  <div>
+                    <div class="flat-title">${escapeHtml(c.articleNo)} ${escapeHtml(c.title)}</div>
+                    <div class="flat-meta">${escapeHtml(c.oneLine)}</div>
+                  </div>
+                  <div class="flat-right">${statusBadgeHtml(st)}</div>
+                </button>
+              </li>
+            `;
+          });
+          groupsHtml += `</ul>`;
+        });
+      }
+
+      bodyHtml = `
+        <input type="search" id="memSearchInput" class="search-input"
+          placeholder="条番号やキーワードで探す（例：第14条、人格の完成）"
+          value="${escapeHtml(ui.memSearch)}">
+        ${structureHtml}
+        ${groupsHtml}
+      `;
+    } else if (ui.memMode === "flash") {
+      const list = ui.memCardList.length > 0 ? ui.memCardList : getFilteredCards();
+      if (list.length === 0) {
+        bodyHtml = `<div class="card">表示できるカードがありません。</div>`;
+      } else {
+        const idx = Math.max(0, Math.min(ui.memCardIdx, list.length - 1));
+        ui.memCardIdx = idx;
+        const card = list[idx];
+        const st = getCardStatus(card.id);
+        const frontPreview = ui.flashFrontType === "blank"
+          ? escapeHtml(card.textSegments[0]).replace(/\{\{(.+?)\}\}/g, "［　　　］")
+          : "";
+
+        bodyHtml = `
+          <div style="display:flex; justify-content:space-between; align-items:center; gap:8px; margin-bottom:10px; flex-wrap:wrap;">
+            <span class="flat-meta">${idx + 1} / ${list.length} 枚目（${escapeHtml(card.lawName)}）</span>
+            <div style="display:flex; gap:6px; align-items:center;">
+              ${statusBadgeHtml(st)}
+              <button type="button" class="btn btn-sub btn-sm" data-action="toggle-flash-front">
+                表：${ui.flashFrontType === "title" ? "条番号と見出し" : "キーワード穴"}
+              </button>
+            </div>
+          </div>
+
+          <div class="card flash-surface" data-action="flip-flash" role="button" tabindex="0" aria-label="カードをめくる">
+            <div class="flash-front-no">${escapeHtml(card.lawName)}・${escapeHtml(card.articleNo)}</div>
+            <div class="flash-front-title">${escapeHtml(card.title)}</div>
+            ${!ui.flashFlipped ? `
+              ${ui.flashFrontType === "blank" ? `<p class="article-text">${frontPreview}</p>` : ""}
+              <p class="flash-hint">タップして答え・条文を見る</p>
+            ` : `
+              <div class="detail-block">
+                <div class="detail-label">一言要約</div>
+                <p>${escapeHtml(card.oneLine)}</p>
+              </div>
+              <div class="detail-block">
+                <div class="detail-label">キーワード</div>
+                <div style="display:flex; flex-wrap:wrap; gap:6px; margin-top:4px;">
+                  ${card.keywords.map((k) => `<span class="badge badge-navy">${escapeHtml(k)}</span>`).join("")}
+                </div>
+              </div>
+              <div class="detail-block">
+                <div class="detail-label">条文（現行）</div>
+                <div class="article-text">${renderHighlightedText(card.textSegments)}</div>
+              </div>
+              <div class="detail-block">
+                <div class="detail-label">やさしい言い換え</div>
+                <p>${escapeHtml(card.plainLanguage)}</p>
+              </div>
+              <div class="detail-block">
+                <div class="detail-label">学校現場での具体例・なぜ大事か</div>
+                <p>${escapeHtml(card.example)}</p>
+              </div>
+              <div class="detail-block">
+                <div class="detail-label">よく間違える所</div>
+                <p>${escapeHtml(card.pitfall)}</p>
+              </div>
+              ${card.memoryTip ? `
+                <div class="detail-note">
+                  <b>覚え方の補助（条文の正確な言葉とは別）：</b><br>${escapeHtml(card.memoryTip)}
+                </div>
+              ` : ""}
+              ${card.related && card.related.length > 0 ? `
+                <div class="detail-block">
+                  <div class="detail-label">関連する条文</div>
+                  <p>${escapeHtml(card.related.join(" ／ "))}</p>
+                </div>
+              ` : ""}
+              <div class="source-box">
+                出典：${escapeHtml(card.source.name)} ${escapeHtml(card.source.article)}（確認日：${escapeHtml(card.source.checkedDate)}）<br>
+                <a href="${escapeHtml(card.source.url)}" target="_blank" rel="noopener noreferrer">${escapeHtml(card.source.url)}</a>
+              </div>
+            `}
+          </div>
+
+          <div class="btn-row" style="margin-bottom:10px;">
+            <button type="button" class="btn btn-warn" data-action="rate-card" data-card-id="${card.id}" data-rate="check">チェック（まだあやしい）</button>
+            <button type="button" class="btn btn-ok" data-action="rate-card" data-card-id="${card.id}" data-rate="learned">覚えた</button>
+          </div>
+          <div class="btn-row">
+            <button type="button" class="btn btn-sub btn-sm" data-action="mem-prev" ${idx === 0 ? "disabled" : ""}>前の条へ</button>
+            <button type="button" class="btn btn-sub btn-sm" data-action="mem-next" ${idx >= list.length - 1 ? "disabled" : ""}>次の条へ</button>
+          </div>
+        `;
+      }
+    } else if (ui.memMode === "cloze") {
+      const list = ui.memCardList.length > 0 ? ui.memCardList : getFilteredCards();
+      if (list.length === 0) {
+        bodyHtml = `<div class="card">表示できるカードがありません。</div>`;
+      } else {
+        const idx = Math.max(0, Math.min(ui.memCardIdx, list.length - 1));
+        ui.memCardIdx = idx;
+        const card = list[idx];
+
+        bodyHtml = `
+          <div style="display:flex; justify-content:space-between; align-items:center; gap:8px; margin-bottom:10px;">
+            <span class="flat-meta">${idx + 1} / ${list.length} 枚目</span>
+            ${statusBadgeHtml(getCardStatus(card.id))}
+          </div>
+
+          <div class="segments" aria-label="隠す段階">
+            <button type="button" class="seg-btn ${ui.clozeLevel === 1 ? "active" : ""}" data-action="cloze-level" data-val="1">段階1：1か所隠す</button>
+            <button type="button" class="seg-btn ${ui.clozeLevel === 2 ? "active" : ""}" data-action="cloze-level" data-val="2">段階2：複数隠す</button>
+            <button type="button" class="seg-btn ${ui.clozeLevel === 3 ? "active" : ""}" data-action="cloze-level" data-val="3">段階3：全文隠す</button>
+          </div>
+
+          <div class="card">
+            <div class="flash-front-no">${escapeHtml(card.lawName)}・${escapeHtml(card.articleNo)}</div>
+            <div class="flash-front-title" style="font-size:19px;">${escapeHtml(card.title)}</div>
+            <p class="flat-meta" style="margin-bottom:8px;">赤い部分をタップすると答えが出ます。</p>
+            ${renderClozeText(card, ui.clozeLevel)}
+            <div style="margin-top:12px;">
+              <button type="button" class="btn btn-sub btn-sm" data-action="cloze-reveal-all">すべて表示する</button>
+            </div>
+          </div>
+
+          <div class="btn-row" style="margin-bottom:10px;">
+            <button type="button" class="btn btn-warn" data-action="rate-card" data-card-id="${card.id}" data-rate="check">チェック</button>
+            <button type="button" class="btn btn-ok" data-action="rate-card" data-card-id="${card.id}" data-rate="learned">覚えた</button>
+          </div>
+          <div class="btn-row">
+            <button type="button" class="btn btn-sub btn-sm" data-action="mem-prev" ${idx === 0 ? "disabled" : ""}>前の条へ</button>
+            <button type="button" class="btn btn-sub btn-sm" data-action="mem-next" ${idx >= list.length - 1 ? "disabled" : ""}>次の条へ</button>
+          </div>
+        `;
+      }
+    } else if (ui.memMode === "numquiz") {
+      if (!ui.numQuizItem) buildNumberQuizQuestion();
+      const item = ui.numQuizItem;
+      const answered = ui.numQuizAnswered;
+      const isOk = answered && answered === item.correctId;
+
+      bodyHtml = `
+        <p class="sec-sub">教育基本法（前文＋第1〜18条）の条番号と見出し・キーワードを3方向で覚えるミニクイズです。</p>
+        <div class="segments" aria-label="出題方向">
+          <button type="button" class="seg-btn ${ui.numQuizDir === "title_to_no" ? "active" : ""}" data-action="numquiz-dir" data-val="title_to_no">見出し→条番号</button>
+          <button type="button" class="seg-btn ${ui.numQuizDir === "no_to_title" ? "active" : ""}" data-action="numquiz-dir" data-val="no_to_title">条番号→見出し</button>
+          <button type="button" class="seg-btn ${ui.numQuizDir === "kw_to_no" ? "active" : ""}" data-action="numquiz-dir" data-val="kw_to_no">キーワード→条番号</button>
+        </div>
+
+        <div class="card">
+          <div class="quiz-prompt">${escapeHtml(item.prompt)}</div>
+          <ul class="choices-list">
+            ${item.choices.map((ch, i) => {
+              let cls = "";
+              if (answered) {
+                if (ch.id === item.correctId) cls = "is-correct";
+                else if (ch.id === answered) cls = "is-wrong";
+              }
+              return `
+                <li>
+                  <button type="button" class="choice-btn ${cls}" data-action="numquiz-answer" data-val="${ch.id}" ${answered ? "disabled" : ""}>
+                    <span class="choice-num">${i + 1}</span>
+                    <span>${escapeHtml(ch.label)}</span>
+                  </button>
+                </li>
+              `;
+            }).join("")}
+          </ul>
+
+          ${answered ? `
+            <div class="judge-banner ${isOk ? "is-ok" : "is-ng"}">
+              ${isOk ? "正解" : "不正解"}：${escapeHtml(item.card.articleNo)}「${escapeHtml(item.card.title)}」
+            </div>
+            <p style="margin-bottom:12px;">${escapeHtml(item.card.oneLine)}</p>
+            <div class="btn-row">
+              <button type="button" class="btn btn-sub btn-sm" data-action="open-card-detail" data-card-id="${item.card.id}">この条文を読む</button>
+              <button type="button" class="btn btn-primary btn-sm" data-action="numquiz-next">次の問題へ</button>
+            </div>
+          ` : ""}
+        </div>
+      `;
+    }
+
+    container.innerHTML = headerHtml + bodyHtml;
+
+    const searchInput = document.getElementById("memSearchInput");
+    if (searchInput) {
+      searchInput.addEventListener("input", (e) => {
+        ui.memSearch = e.target.value;
+        const pos = e.target.selectionStart;
+        renderMemorize();
+        const nextInput = document.getElementById("memSearchInput");
+        if (nextInput) {
+          nextInput.focus();
+          nextInput.setSelectionRange(pos, pos);
+        }
+      });
+    }
+  }
+
+  // =========================================================================
+  // 3. 演習画面（法令選択 → 3ステップ学習 → 1問1画面クイズ）
+  // =========================================================================
+  function startQuizSession(title, questions, returnTab) {
+    if (!questions || questions.length === 0) {
+      showToast("出題できる問題がありません。");
+      return;
+    }
+    ui.quizSession = {
+      title,
+      questions,
+      idx: 0,
+      selected: null,
+      isDontKnow: false,
+      correctCount: 0,
+      finished: false,
+      returnTab: returnTab || "practice"
+    };
+    switchTab("practice");
+  }
+
+  function renderPractice() {
+    const container = document.getElementById("view-practice");
+
+    // クイズ進行中または完了画面
+    if (ui.quizSession) {
+      renderQuizView(container);
+      return;
+    }
+
+    // 法令選択後の「初学者向け3ステップ画面」
+    if (ui.practiceLawId) {
+      const law = LAW_MAP.get(ui.practiceLawId);
+      const lawQuestions = ALL_QUESTIONS.filter((q) => q.lawId === law.id);
+      const lawCards = ALL_CARDS.filter((c) => c.lawId === law.id && c.cardType !== "compare");
+
+      container.innerHTML = `
+        <button type="button" class="btn btn-sub btn-sm" style="margin-bottom:12px;" data-action="back-to-law-list">法令一覧に戻る</button>
+        <h2 class="sec-head">${escapeHtml(law.name)}</h2>
+        <p class="sec-sub">はじめて学ぶ方向けの3ステップです。上から順に進めるのがおすすめです。</p>
+
+        <div class="card">
+          <div class="badge badge-navy" style="margin-bottom:8px;">ステップ1：要点を1画面で読む</div>
+          <p style="margin-bottom:10px;">${escapeHtml(law.summary.lead)}</p>
+          <ul class="wrong-list">
+            ${law.summary.points.map((pt) => `<li>${escapeHtml(pt)}</li>`).join("")}
+          </ul>
+        </div>
+
+        <div class="card">
+          <div class="badge badge-navy" style="margin-bottom:8px;">ステップ2：暗記カードで覚える</div>
+          <p class="flat-meta" style="margin-bottom:12px;">この法令の暗記カード（${lawCards.length}枚）を確認します。</p>
+          <button type="button" class="btn btn-navy btn-block" data-action="practice-to-cards" data-law="${law.id}">暗記カードを開く（${lawCards.length}枚）</button>
+        </div>
+
+        <div class="card">
+          <div class="badge badge-red" style="margin-bottom:8px;">ステップ3：問題を解く</div>
+          <p class="flat-meta" style="margin-bottom:12px;">4択・穴埋め問題（${lawQuestions.length}問）に挑戦します。</p>
+          <button type="button" class="btn btn-primary btn-block" data-action="start-law-quiz" data-law="${law.id}">問題を解く（${lawQuestions.length}問）</button>
+        </div>
+      `;
+      return;
+    }
+
+    // 法令一覧画面
+    const rowsHtml = SUBJECTS.laws.map((law) => {
+      const qs = ALL_QUESTIONS.filter((q) => q.lawId === law.id);
+      const solved = qs.filter((q) => state.questionRecords[q.id]).length;
+      return `
+        <li>
+          <button type="button" class="flat-row" data-action="open-law-practice" data-law="${law.id}">
+            <div>
+              <div class="flat-title">${escapeHtml(law.name)}</div>
+              <div class="flat-meta">${qs.length}問・${solved}問解答済み（要点→暗記→演習）</div>
+            </div>
+            <span class="badge badge-navy">開く</span>
+          </button>
+        </li>
+      `;
+    }).join("");
+
+    container.innerHTML = `
+      <h2 class="sec-head">演習（教育法規 20問）</h2>
+      <p class="sec-sub">法令を選んで「要点を読む → 暗記カード → 問題」の順に進められます。</p>
+
+      <button type="button" class="btn btn-primary btn-block" style="margin-bottom:16px;" data-action="start-all-quiz">教育法規 全20問をまとめて解く</button>
+
+      <ul class="flat-list">${rowsHtml}</ul>
+    `;
+  }
+
+  function renderQuizView(container) {
+    const sess = ui.quizSession;
+
+    if (sess.finished) {
+      const total = sess.questions.length;
+      const pct = Math.round((sess.correctCount / total) * 100);
+      container.innerHTML = `
+        <div class="done-panel">
+          <div class="done-title">${escapeHtml(sess.title)} 完了</div>
+          <div class="done-score">${sess.correctCount} / ${total} 問正解</div>
+          <div class="done-stamp">正答率 ${pct}%</div>
+        </div>
+        <div class="btn-row">
+          <button type="button" class="btn btn-sub" data-action="close-quiz">戻る</button>
+          <button type="button" class="btn btn-primary" data-action="retry-quiz">もう一度解く</button>
+        </div>
+      `;
+      return;
+    }
+
+    const q = sess.questions[sess.idx];
+    const total = sess.questions.length;
+    const answered = sess.selected !== null || sess.isDontKnow;
+    const isCorrect = sess.selected === q.answerIndex && !sess.isDontKnow;
+    const pct = Math.round(((sess.idx + (answered ? 1 : 0)) / total) * 100);
+
+    let judgeHtml = "";
+    let expHtml = "";
+
+    if (answered) {
+      const judgeLabel = isCorrect
+        ? "正解"
+        : sess.isDontKnow
+          ? "わからない（不正解扱い・復習に追加）"
+          : "不正解（復習に追加）";
+
+      judgeHtml = `
+        <div class="judge-banner ${isCorrect ? "is-ok" : "is-ng"}">
+          ${judgeLabel}　正解：${q.answerIndex + 1}番
+        </div>
+      `;
+
+      const exp = q.explanation;
+      expHtml = `
+        <div class="card">
+          <div class="detail-label">正解の理由</div>
+          <p>${escapeHtml(exp.reason)}</p>
+
+          <div class="detail-block">
+            <div class="detail-label">他の選択肢が違う理由</div>
+            <ul class="wrong-list">
+              ${exp.wrongReasons.map((r) => `<li>${escapeHtml(r)}</li>`).join("")}
+            </ul>
+          </div>
+
+          <div class="detail-block">
+            <div class="detail-label">やさしい言い換え</div>
+            <p>${escapeHtml(exp.plainLanguage)}</p>
+          </div>
+
+          <div class="detail-block">
+            <div class="detail-label">学校現場での具体例</div>
+            <p>${escapeHtml(exp.example)}</p>
+          </div>
+
+          <div class="source-box">
+            出典：${escapeHtml(exp.source.name)} ${escapeHtml(exp.source.article)}（確認日：${escapeHtml(exp.source.checkedDate)}）<br>
+            <a href="${escapeHtml(exp.source.url)}" target="_blank" rel="noopener noreferrer">${escapeHtml(exp.source.url)}</a>
+          </div>
+
+          ${q.cardId && CARD_MAP.has(q.cardId) ? `
+            <div style="margin-top:14px;">
+              <button type="button" class="btn btn-navy btn-block btn-sm" data-action="jump-to-card" data-card-id="${q.cardId}">
+                この条文の暗記カードを見る
+              </button>
+              ${!isCorrect ? `<p class="flat-meta" style="margin-top:6px;">この条文は暗記の復習（1日後）にも追加されました。</p>` : ""}
+            </div>
+          ` : ""}
+        </div>
+
+        <button type="button" class="btn btn-primary btn-block" data-action="next-question">
+          ${sess.idx + 1 < total ? "次の問題へ" : "結果を見る"}
+        </button>
+      `;
+    }
+
+    container.innerHTML = `
+      <div class="quiz-bar">
+        <button type="button" class="btn btn-sub btn-sm" data-action="close-quiz">終了</button>
+        <div class="quiz-prog"><span style="width:${pct}%"></span></div>
+        <span class="flat-meta">${sess.idx + 1} / ${total}</span>
+      </div>
+
+      <div class="card">
+        <div style="display:flex; gap:6px; flex-wrap:wrap; margin-bottom:6px;">
+          <span class="badge badge-navy">${escapeHtml(q.lawName)}</span>
+          <span class="badge">${q.format === "blank" ? "条文の穴埋め" : "4択問題"}</span>
+        </div>
+        <div class="quiz-prompt">${escapeHtml(q.prompt)}</div>
+
+        <ul class="choices-list">
+          ${q.choices.map((c, i) => {
+            let cls = "";
+            if (answered) {
+              if (i === q.answerIndex) cls = "is-correct";
+              else if (i === sess.selected) cls = "is-wrong";
+            }
+            return `
+              <li>
+                <button type="button" class="choice-btn ${cls}" data-action="answer-choice" data-idx="${i}" ${answered ? "disabled" : ""}>
+                  <span class="choice-num">${i + 1}</span>
+                  <span>${escapeHtml(c)}</span>
+                </button>
+              </li>
+            `;
+          }).join("")}
+        </ul>
+
+        ${!answered ? `
+          <button type="button" class="btn btn-sub btn-block btn-sm" data-action="answer-dontknow">
+            わからない（復習に入れて解説を見る）
+          </button>
+        ` : ""}
+      </div>
+
+      ${judgeHtml}
+      ${expHtml}
+    `;
+  }
+
+  // =========================================================================
+  // 4. 復習画面
+  // =========================================================================
+  function renderReview() {
+    const container = document.getElementById("view-review");
+    const today = getTodayStr();
+    const dueQ = getDueQuestions();
+    const dueC = getDueCards();
+
+    // 明日以降の復習予定
+    const upcomingQ = ALL_QUESTIONS.filter((q) => {
+      const r = state.questionRecords[q.id];
+      return r && r.nextReviewDate && r.nextReviewDate > today;
+    }).sort((a, b) => state.questionRecords[a.id].nextReviewDate.localeCompare(state.questionRecords[b.id].nextReviewDate));
+
+    const upcomingC = ALL_CARDS.filter((c) => {
+      const r = state.cardRecords[c.id];
+      return r && r.nextReviewDate && r.nextReviewDate > today;
+    }).sort((a, b) => state.cardRecords[a.id].nextReviewDate.localeCompare(state.cardRecords[b.id].nextReviewDate));
+
+    container.innerHTML = `
+      <h2 class="sec-head">復習</h2>
+      <div class="info-box">
+        <b>間隔復習のルール：</b>1日後 → 3日後 → 7日後 → 14日後の順に出題します。正解（覚えた）で次の間隔へ進み、間違い（「わからない」や「チェック」）で最初（1日後）に戻ります。
+      </div>
+
+      <div class="metrics-3">
+        <div class="metric">
+          <div class="metric-num ${dueQ.length > 0 ? "is-red" : ""}">${dueQ.length}</div>
+          <div class="metric-lbl">期限の問題</div>
+        </div>
+        <div class="metric">
+          <div class="metric-num ${dueC.length > 0 ? "is-red" : ""}">${dueC.length}</div>
+          <div class="metric-lbl">期限の暗記</div>
+        </div>
+        <div class="metric">
+          <div class="metric-num">${upcomingQ.length + upcomingC.length}</div>
+          <div class="metric-lbl">明日以降の予定</div>
+        </div>
+      </div>
+
+      <div class="card">
+        <div class="flat-title" style="margin-bottom:6px;">期限が来た問題の復習</div>
+        <p class="flat-meta" style="margin-bottom:12px;">
+          ${dueQ.length > 0 ? `${dueQ.length}問の復習期限が来ています。` : "いま期限が来ている問題はありません。"}
+        </p>
+        <button type="button" class="btn btn-primary btn-block" data-action="start-due-quiz" ${dueQ.length === 0 ? "disabled" : ""}>
+          期限が来た問題を解く（${dueQ.length}問）
+        </button>
+      </div>
+
+      <div class="card">
+        <div class="flat-title" style="margin-bottom:6px;">期限が来た暗記カードの復習</div>
+        <p class="flat-meta" style="margin-bottom:12px;">
+          ${dueC.length > 0 ? `${dueC.length}枚の復習期限が来ています。` : "いま期限が来ている暗記カードはありません。"}
+        </p>
+        <button type="button" class="btn btn-navy btn-block" data-action="start-due-cards" ${dueC.length === 0 ? "disabled" : ""}>
+          期限が来た暗記カードを復習する（${dueC.length}枚）
+        </button>
+      </div>
+
+      <h3 class="sec-head" style="font-size:17px;">今後の復習予定（問題）</h3>
+      ${upcomingQ.length === 0
+        ? `<p class="sec-sub">予定されている問題復習はありません。</p>`
+        : `<ul class="flat-list">
+            ${upcomingQ.slice(0, 10).map((q) => {
+              const r = state.questionRecords[q.id];
+              const daysLeft = diffDays(today, r.nextReviewDate);
+              return `
+                <li>
+                  <div class="flat-row">
+                    <div>
+                      <div class="flat-title">${escapeHtml(q.lawName)}</div>
+                      <div class="flat-meta">${escapeHtml(q.explanation.source.article)}（次回：${escapeHtml(r.nextReviewDate)}）</div>
+                    </div>
+                    <span class="badge">あと${daysLeft}日</span>
+                  </div>
+                </li>
+              `;
+            }).join("")}
+          </ul>`
+      }
+
+      <h3 class="sec-head" style="font-size:17px;">今後の復習予定（暗記カード）</h3>
+      ${upcomingC.length === 0
+        ? `<p class="sec-sub">予定されている暗記復習はありません。</p>`
+        : `<ul class="flat-list">
+            ${upcomingC.slice(0, 10).map((c) => {
+              const r = state.cardRecords[c.id];
+              const daysLeft = diffDays(today, r.nextReviewDate);
+              return `
+                <li>
+                  <button type="button" class="flat-row" data-action="open-card-detail" data-card-id="${c.id}">
+                    <div>
+                      <div class="flat-title">${escapeHtml(c.lawName)} ${escapeHtml(c.articleNo)}</div>
+                      <div class="flat-meta">${escapeHtml(c.title)}（次回：${escapeHtml(r.nextReviewDate)}）</div>
+                    </div>
+                    <span class="badge">あと${daysLeft}日</span>
+                  </button>
+                </li>
+              `;
+            }).join("")}
+          </ul>`
+      }
+    `;
+  }
+
+  // =========================================================================
+  // 5. 記録・設定・バックアップ画面
+  // =========================================================================
+  function renderRecord() {
+    const container = document.getElementById("view-record");
+
+    let totalAttempts = 0;
+    let totalCorrect = 0;
+    Object.values(state.questionRecords).forEach((r) => {
+      totalAttempts += r.attempts || 0;
+      totalCorrect += r.correct || 0;
+    });
+    const overallAcc = totalAttempts > 0 ? `${Math.round((totalCorrect / totalAttempts) * 100)}%` : "0%";
+    const learnedCardsTotal = ALL_CARDS.filter((c) => getCardStatus(c.id) === "learned").length;
+
+    const lawRows = SUBJECTS.laws.map((law) => {
+      const qs = ALL_QUESTIONS.filter((q) => q.lawId === law.id);
+      let att = 0;
+      let cor = 0;
+      let solved = 0;
+      qs.forEach((q) => {
+        const r = state.questionRecords[q.id];
+        if (r) {
+          solved += 1;
+          att += r.attempts;
+          cor += r.correct;
+        }
+      });
+      const acc = att > 0 ? `${Math.round((cor / att) * 100)}%` : "未挑戦";
+      return `
+        <li>
+          <div class="flat-row">
+            <div>
+              <div class="flat-title">${escapeHtml(law.name)}</div>
+              <div class="flat-meta">解いた数 ${solved}/${qs.length}問（延べ${att}回）</div>
+            </div>
+            <span class="badge ${att > 0 && cor / att >= 0.8 ? "badge-ok" : ""}">正答率 ${acc}</span>
+          </div>
+        </li>
+      `;
+    }).join("");
+
+    container.innerHTML = `
+      <h2 class="sec-head">学習の記録</h2>
+      <div class="metrics-3">
+        <div class="metric">
+          <div class="metric-num">${totalAttempts}</div>
+          <div class="metric-lbl">解いた回数</div>
+        </div>
+        <div class="metric">
+          <div class="metric-num is-red">${overallAcc}</div>
+          <div class="metric-lbl">全体の正答率</div>
+        </div>
+        <div class="metric">
+          <div class="metric-num">${learnedCardsTotal}<small>/${ALL_CARDS.length}</small></div>
+          <div class="metric-lbl">覚えたカード</div>
+        </div>
+      </div>
+
+      <h3 class="sec-head" style="font-size:17px;">法令別の記録</h3>
+      <ul class="flat-list">${lawRows}</ul>
+
+      <h2 class="sec-head" id="settingsAnchor">設定</h2>
+      <div class="form-group">
+        <label class="form-label" for="examDateInput">試験日（未確定なら空欄のままで使えます）</label>
+        <div class="form-row">
+          <input type="date" id="examDateInput" class="input-box" value="${escapeHtml(state.settings.examDate)}">
+          <button type="button" class="btn btn-sub btn-sm" data-action="clear-exam-date">未設定に戻す</button>
+        </div>
+      </div>
+
+      <div class="form-group">
+        <label class="form-label" for="dailyQInput">今日やる問題数（初期値：5問）</label>
+        <div class="form-row">
+          <input type="number" id="dailyQInput" class="input-box" min="1" max="20" value="${state.settings.dailyQuestions}" style="width:90px;">
+          <span>問 / 日</span>
+        </div>
+      </div>
+
+      <div class="form-group">
+        <label class="form-label" for="dailyCInput">今日やる暗記枚数（初期値：5枚）</label>
+        <div class="form-row">
+          <input type="number" id="dailyCInput" class="input-box" min="1" max="30" value="${state.settings.dailyCards}" style="width:90px;">
+          <span>枚 / 日</span>
+        </div>
+      </div>
+
+      <div class="form-group">
+        <span class="form-label">画面の明るさ</span>
+        <div class="segments" style="margin-bottom:0;">
+          <button type="button" class="seg-btn ${state.settings.theme === "auto" ? "active" : ""}" data-action="set-theme" data-val="auto">端末に合わせる</button>
+          <button type="button" class="seg-btn ${state.settings.theme === "light" ? "active" : ""}" data-action="set-theme" data-val="light">明るい画面</button>
+          <button type="button" class="seg-btn ${state.settings.theme === "dark" ? "active" : ""}" data-action="set-theme" data-val="dark">暗い画面</button>
+        </div>
+      </div>
+
+      <h2 class="sec-head">バックアップと復元</h2>
+      <p class="sec-sub">学習記録はこの端末の中だけに保存されます。機種変更や万一のときに備え、ファイルとして保存・読み込みできます。</p>
+      <div class="btn-row" style="margin-bottom:12px;">
+        <button type="button" class="btn btn-navy" data-action="export-backup">ファイルに書き出す</button>
+        <label class="btn btn-sub" for="importFileInput" style="cursor:pointer;">
+          ファイルから復元
+          <input type="file" id="importFileInput" accept=".json,application/json" hidden>
+        </label>
+      </div>
+
+      <div style="margin-top:24px; padding-top:16px; border-top:2px solid var(--line);">
+        <button type="button" class="btn btn-sub btn-sm" data-action="reset-all-data">学習記録を初期化する</button>
+      </div>
+    `;
+
+    // 設定変更イベント
+    document.getElementById("examDateInput").addEventListener("change", (e) => {
+      state.settings.examDate = e.target.value || "";
+      saveState();
+      showToast(state.settings.examDate ? `試験日を ${state.settings.examDate} に設定しました` : "試験日を未設定にしました");
+    });
+
+    document.getElementById("dailyQInput").addEventListener("change", (e) => {
+      const v = Math.max(1, Math.min(20, parseInt(e.target.value, 10) || 5));
+      e.target.value = v;
+      state.settings.dailyQuestions = v;
+      saveState();
+      showToast(`今日の問題数を ${v}問 に変更しました`);
+    });
+
+    document.getElementById("dailyCInput").addEventListener("change", (e) => {
+      const v = Math.max(1, Math.min(30, parseInt(e.target.value, 10) || 5));
+      e.target.value = v;
+      state.settings.dailyCards = v;
+      saveState();
+      showToast(`今日の暗記枚数を ${v}枚 に変更しました`);
+    });
+
+    document.getElementById("importFileInput").addEventListener("change", handleBackupFileSelect);
+  }
+
+  // ---------- バックアップ書き出し・安全な復元 ----------
+  function exportBackup() {
+    const payload = {
+      app: "hyogo-kyosai-edu-law",
+      schemaVersion: BACKUP_SCHEMA_VERSION,
+      exportedAt: new Date().toISOString(),
+      data: state
+    };
+    const json = JSON.stringify(payload, null, 2);
+    const blob = new Blob([json], { type: "application/json" });
+    const url = URL.createObjectURL(blob);
+    const a = document.createElement("a");
+    a.href = url;
+    a.download = `hyogo-kyosai-backup-${getTodayStr()}.json`;
+    document.body.appendChild(a);
+    a.click();
+    a.remove();
+    setTimeout(() => URL.revokeObjectURL(url), 1000);
+    showToast("バックアップファイルを書き出しました");
+  }
+
+  function validateBackupObject(parsed) {
+    if (!parsed || typeof parsed !== "object") {
+      return { ok: false, error: "ファイルの形式が正しくありません（JSONとして読み込めませんでした）。" };
+    }
+    if (parsed.app !== "hyogo-kyosai-edu-law") {
+      return { ok: false, error: "このアプリのバックアップファイルではありません。既存の記録はそのまま残しています。" };
+    }
+    if (parsed.schemaVersion !== BACKUP_SCHEMA_VERSION) {
+      return { ok: false, error: `対応していない形式バージョン（${String(parsed.schemaVersion)}）です。既存の記録はそのまま残しています。` };
+    }
+    if (!parsed.data || typeof parsed.data !== "object") {
+      return { ok: false, error: "バックアップの中身（data）が見つかりません。既存の記録はそのまま残しています。" };
+    }
+    const d = parsed.data;
+    if (
+      typeof d.settings !== "object" ||
+      typeof d.questionRecords !== "object" ||
+      typeof d.cardRecords !== "object"
+    ) {
+      return { ok: false, error: "バックアップデータが壊れているか不完全です。既存の記録はそのまま残しています。" };
+    }
+    return { ok: true, normalized: normalizeState(d) };
+  }
+
+  function handleBackupFileSelect(e) {
+    const file = e.target.files && e.target.files[0];
+    e.target.value = "";
+    if (!file) return;
+
+    const reader = new FileReader();
+    reader.onload = () => {
+      let parsed;
+      try {
+        parsed = JSON.parse(String(reader.result));
+      } catch (err) {
+        showToast("壊れたファイルのため読み込めませんでした。記録は消えていません。");
+        return;
+      }
+
+      const check = validateBackupObject(parsed);
+      if (!check.ok) {
+        showToast(check.error);
+        return;
+      }
+
+      const qCount = Object.keys(check.normalized.questionRecords).length;
+      const cCount = Object.keys(check.normalized.cardRecords).length;
+      openModal(
+        "学習記録を復元しますか？",
+        `選択したバックアップ（形式バージョン ${BACKUP_SCHEMA_VERSION}）で現在の記録を上書きします。\n\n含まれる記録：問題 ${qCount}件、暗記カード ${cCount}件`,
+        "復元する",
+        () => {
+          state = check.normalized;
+          saveState();
+          applyTheme();
+          renderActiveTab();
+          showToast("学習記録を復元しました");
+        }
+      );
+    };
+    reader.onerror = () => {
+      showToast("ファイルの読み込みに失敗しました。記録は消えていません。");
+    };
+    reader.readAsText(file);
+  }
+
+  // ---------- グローバルクリック委譲 ----------
+  document.addEventListener("click", (e) => {
+    const tabBtn = e.target.closest(".tab-btn");
+    if (tabBtn && tabBtn.dataset.tab) {
+      ui.memReturnContext = null;
+      switchTab(tabBtn.dataset.tab);
+      return;
+    }
+
+    const actEl = e.target.closest("[data-action]");
+    if (!actEl) return;
+    const action = actEl.dataset.action;
+
+    switch (action) {
+      case "go-settings":
+        switchTab("record");
+        setTimeout(() => {
+          const anchor = document.getElementById("settingsAnchor");
+          if (anchor) anchor.scrollIntoView({ behavior: "smooth" });
+        }, 50);
+        break;
+
+      case "go-kihonho":
+        ui.memFilter = "kihonho";
+        ui.memMode = "list";
+        ui.memCardList = [];
+        switchTab("memorize");
+        break;
+
+      case "start-today-quiz":
+        startQuizSession("今日の問題", getTodayQueueQuestions(), "home");
+        break;
+
+      case "start-today-cards": {
+        const list = getTodayQueueCards();
+        if (list.length === 0) {
+          showToast("暗記カードがありません。");
+          return;
+        }
+        ui.memCardList = list;
+        ui.memCardIdx = 0;
+        ui.flashFlipped = false;
+        ui.memMode = "flash";
+        switchTab("memorize");
+        break;
+      }
+
+      case "open-law-practice":
+        ui.quizSession = null;
+        ui.practiceLawId = actEl.dataset.law;
+        switchTab("practice");
+        break;
+
+      case "back-to-law-list":
+        ui.practiceLawId = null;
+        renderPractice();
+        break;
+
+      case "practice-to-cards": {
+        const lawId = actEl.dataset.law;
+        ui.memFilter = lawId === "kihonho" ? "kihonho" : "other";
+        ui.memCardList = ALL_CARDS.filter((c) => c.lawId === lawId && c.cardType !== "compare");
+        ui.memCardIdx = 0;
+        ui.flashFlipped = false;
+        ui.memMode = "flash";
+        switchTab("memorize");
+        break;
+      }
+
+      case "start-law-quiz": {
+        const lawId = actEl.dataset.law;
+        const law = LAW_MAP.get(lawId);
+        const qs = ALL_QUESTIONS.filter((q) => q.lawId === lawId);
+        startQuizSession(law ? law.name : "演習", qs, "practice");
+        break;
+      }
+
+      case "start-all-quiz":
+        startQuizSession("教育法規 全20問", ALL_QUESTIONS, "practice");
+        break;
+
+      case "start-due-quiz":
+        startQuizSession("期限が来た復習問題", getDueQuestions(), "review");
+        break;
+
+      case "start-due-cards": {
+        const dueC = getDueCards();
+        if (dueC.length === 0) return;
+        ui.memCardList = dueC;
+        ui.memCardIdx = 0;
+        ui.flashFlipped = false;
+        ui.memMode = "flash";
+        switchTab("memorize");
+        break;
+      }
+
+      // 暗記タブ操作
+      case "mem-filter":
+        ui.memFilter = actEl.dataset.val;
+        ui.memCardList = [];
+        ui.memCardIdx = 0;
+        ui.flashFlipped = false;
+        ui.clozeRevealed = new Set();
+        ui.clozeFullShown = false;
+        renderMemorize();
+        break;
+
+      case "mem-mode":
+        ui.memMode = actEl.dataset.val;
+        ui.memCardList = [];
+        ui.memCardIdx = 0;
+        ui.flashFlipped = false;
+        ui.clozeRevealed = new Set();
+        ui.clozeFullShown = false;
+        if (ui.memMode === "numquiz") buildNumberQuizQuestion();
+        renderMemorize();
+        break;
+
+      case "open-card-detail": {
+        const cid = actEl.dataset.cardId;
+        const card = CARD_MAP.get(cid);
+        if (!card) return;
+        ui.memFilter = card.cardType === "compare" ? "compare" : card.lawId === "kihonho" ? "kihonho" : "other";
+        const filtered = getFilteredCards();
+        const foundIdx = filtered.findIndex((c) => c.id === cid);
+        ui.memCardList = foundIdx >= 0 ? filtered : [card];
+        ui.memCardIdx = foundIdx >= 0 ? foundIdx : 0;
+        ui.flashFlipped = true;
+        ui.memMode = "flash";
+        switchTab("memorize");
+        break;
+      }
+
+      case "jump-to-card": {
+        const cid = actEl.dataset.cardId;
+        const card = CARD_MAP.get(cid);
+        if (!card) return;
+        ui.memReturnContext = { tab: "practice" };
+        ui.memFilter = card.lawId === "kihonho" ? "kihonho" : "other";
+        ui.memCardList = [card];
+        ui.memCardIdx = 0;
+        ui.flashFlipped = true;
+        ui.memMode = "flash";
+        switchTab("memorize");
+        break;
+      }
+
+      case "return-from-card": {
+        const ret = ui.memReturnContext;
+        ui.memReturnContext = null;
+        switchTab(ret ? ret.tab : "practice");
+        break;
+      }
+
+      case "flip-flash":
+        // リンククリック時はめくらない
+        if (e.target.closest("a")) return;
+        ui.flashFlipped = !ui.flashFlipped;
+        renderMemorize();
+        break;
+
+      case "toggle-flash-front":
+        ui.flashFrontType = ui.flashFrontType === "title" ? "blank" : "title";
+        ui.flashFlipped = false;
+        renderMemorize();
+        break;
+
+      case "rate-card": {
+        const cid = actEl.dataset.cardId;
+        const rate = actEl.dataset.rate;
+        recordCardResult(cid, rate);
+        showToast(rate === "learned" ? "「覚えた」に記録しました" : "「チェック」に入れました（復習に追加）");
+        const list = ui.memCardList.length > 0 ? ui.memCardList : getFilteredCards();
+        if (ui.memCardIdx < list.length - 1) {
+          ui.memCardIdx += 1;
+          ui.flashFlipped = false;
+          ui.clozeRevealed = new Set();
+          ui.clozeFullShown = false;
+        }
+        renderMemorize();
+        break;
+      }
+
+      case "mem-prev":
+        if (ui.memCardIdx > 0) {
+          ui.memCardIdx -= 1;
+          ui.flashFlipped = false;
+          ui.clozeRevealed = new Set();
+          ui.clozeFullShown = false;
+          renderMemorize();
+        }
+        break;
+
+      case "mem-next": {
+        const list = ui.memCardList.length > 0 ? ui.memCardList : getFilteredCards();
+        if (ui.memCardIdx < list.length - 1) {
+          ui.memCardIdx += 1;
+          ui.flashFlipped = false;
+          ui.clozeRevealed = new Set();
+          ui.clozeFullShown = false;
+          renderMemorize();
+        }
+        break;
+      }
+
+      case "cloze-level":
+        ui.clozeLevel = Number(actEl.dataset.val) || 1;
+        ui.clozeRevealed = new Set();
+        ui.clozeFullShown = false;
+        renderMemorize();
+        break;
+
+      case "toggle-cloze-blank": {
+        const idx = Number(actEl.dataset.idx);
+        if (ui.clozeRevealed.has(idx)) ui.clozeRevealed.delete(idx);
+        else ui.clozeRevealed.add(idx);
+        renderMemorize();
+        break;
+      }
+
+      case "toggle-cloze-full":
+        ui.clozeFullShown = !ui.clozeFullShown;
+        renderMemorize();
+        break;
+
+      case "cloze-reveal-all":
+        if (ui.clozeLevel === 3) {
+          ui.clozeFullShown = true;
+        } else {
+          for (let i = 0; i < 40; i++) ui.clozeRevealed.add(i);
+        }
+        renderMemorize();
+        break;
+
+      case "numquiz-dir":
+        ui.numQuizDir = actEl.dataset.val;
+        buildNumberQuizQuestion();
+        renderMemorize();
+        break;
+
+      case "numquiz-answer":
+        if (!ui.numQuizAnswered) {
+          ui.numQuizAnswered = actEl.dataset.val;
+          renderMemorize();
+        }
+        break;
+
+      case "numquiz-next":
+        buildNumberQuizQuestion();
+        renderMemorize();
+        break;
+
+      // クイズ操作
+      case "answer-choice": {
+        const sess = ui.quizSession;
+        if (!sess || sess.selected !== null || sess.isDontKnow) return;
+        const idx = Number(actEl.dataset.idx);
+        const q = sess.questions[sess.idx];
+        sess.selected = idx;
+        const ok = idx === q.answerIndex;
+        if (ok) sess.correctCount += 1;
+        recordQuestionAnswer(q, ok, false);
+        renderPractice();
+        break;
+      }
+
+      case "answer-dontknow": {
+        const sess = ui.quizSession;
+        if (!sess || sess.selected !== null || sess.isDontKnow) return;
+        const q = sess.questions[sess.idx];
+        sess.isDontKnow = true;
+        recordQuestionAnswer(q, false, true);
+        renderPractice();
+        break;
+      }
+
+      case "next-question": {
+        const sess = ui.quizSession;
+        if (!sess) return;
+        if (sess.idx + 1 < sess.questions.length) {
+          sess.idx += 1;
+          sess.selected = null;
+          sess.isDontKnow = false;
+        } else {
+          sess.finished = true;
+        }
+        window.scrollTo({ top: 0, behavior: "instant" });
+        renderPractice();
+        break;
+      }
+
+      case "close-quiz": {
+        const ret = ui.quizSession ? ui.quizSession.returnTab : "practice";
+        ui.quizSession = null;
+        switchTab(ret);
+        break;
+      }
+
+      case "retry-quiz": {
+        const sess = ui.quizSession;
+        if (!sess) return;
+        startQuizSession(sess.title, sess.questions, sess.returnTab);
+        break;
+      }
+
+      // 設定・バックアップ操作
+      case "clear-exam-date":
+        state.settings.examDate = "";
+        saveState();
+        renderRecord();
+        showToast("試験日を未設定に戻しました");
+        break;
+
+      case "set-theme":
+        state.settings.theme = actEl.dataset.val;
+        saveState();
+        applyTheme();
+        renderRecord();
+        break;
+
+      case "export-backup":
+        exportBackup();
+        break;
+
+      case "reset-all-data":
+        openModal(
+          "学習記録を初期化しますか？",
+          "これまでの問題・暗記カードの記録と設定がすべて消えます。必要なら先にバックアップを書き出してください。",
+          "初期化する",
+          () => {
+            state = createDefaultState();
+            saveState();
+            applyTheme();
+            renderRecord();
+            showToast("学習記録を初期化しました");
+          }
+        );
+        break;
+    }
+  });
+
+  // モーダルボタン
+  document.getElementById("modalCancelBtn").addEventListener("click", closeModal);
+  document.getElementById("modalConfirmBtn").addEventListener("click", () => {
+    const fn = modalConfirmHandler;
+    closeModal();
+    if (fn) fn();
+  });
+
+  // Service Worker 登録＆更新通知
+  function registerServiceWorker() {
+    if (!("serviceWorker" in navigator)) return;
+    if (location.protocol !== "http:" && location.protocol !== "https:") return;
+
+    navigator.serviceWorker.register("./sw.js").then((reg) => {
+      const showUpdate = (worker) => {
+        const banner = document.getElementById("updateBanner");
+        const btn = document.getElementById("reloadAppBtn");
+        banner.hidden = false;
+        btn.onclick = () => {
+          worker.postMessage({ type: "SKIP_WAITING" });
+        };
+      };
+
+      if (reg.waiting) showUpdate(reg.waiting);
+
+      reg.addEventListener("updatefound", () => {
+        const nw = reg.installing;
+        if (!nw) return;
+        nw.addEventListener("statechange", () => {
+          if (nw.state === "installed" && navigator.serviceWorker.controller) {
+            showUpdate(nw);
+          }
+        });
+      });
+
+      let refreshing = false;
+      navigator.serviceWorker.addEventListener("controllerchange", () => {
+        if (!refreshing) {
+          refreshing = true;
+          location.reload();
+        }
+      });
+    }).catch(() => {
+      // ローカル環境等で登録不可でもアプリ本体は通常通り動く
+    });
+  }
+
+  // 初期化
+  applyTheme();
+  renderActiveTab();
+  registerServiceWorker();
+})();
