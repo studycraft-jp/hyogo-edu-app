@@ -983,7 +983,7 @@
                 </div>
               ` : ""}
               <div class="source-box">
-                出典：${escapeHtml(card.source.name)} ${escapeHtml(card.source.article)}（確認日：${escapeHtml(card.source.checkedDate)}）<br>
+                出典：${card.source.url ? `<a href="${escapeHtml(card.source.url)}" target="_blank" rel="noopener noreferrer">${escapeHtml(card.source.name)}</a>` : escapeHtml(card.source.name)} ${escapeHtml(card.source.article)}（確認日：${escapeHtml(card.source.checkedDate)}）<br>
                 ${card.source.url ? `<a href="${escapeHtml(card.source.url)}" target="_blank" rel="noopener noreferrer">${escapeHtml(card.source.url)}</a>` : ""}
               </div>
             `}
@@ -1281,7 +1281,7 @@
           </div>
 
           <div class="source-box">
-            出典：${escapeHtml(exp.source.name)} ${escapeHtml(exp.source.article)}（確認日：${escapeHtml(exp.source.checkedDate)}）<br>
+            出典：${exp.source.url ? `<a href="${escapeHtml(exp.source.url)}" target="_blank" rel="noopener noreferrer">${escapeHtml(exp.source.name)}</a>` : escapeHtml(exp.source.name)} ${escapeHtml(exp.source.article)}（確認日：${escapeHtml(exp.source.checkedDate)}）<br>
             ${exp.source.url ? `<a href="${escapeHtml(exp.source.url)}" target="_blank" rel="noopener noreferrer">${escapeHtml(exp.source.url)}</a>` : ""}
           </div>
 
