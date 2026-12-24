@@ -15,6 +15,7 @@ const PRECACHE_URLS = [
   "./data/common.js",
   "./data/principle.js",
   "./data/psych.js",
+  "./data/history.js",
   "./icons/icon-192.png",
   "./icons/icon-512.png",
   "./icons/apple-touch-icon.png"
