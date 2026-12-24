@@ -1,7 +1,7 @@
-/* 追加分野（教育原理・教育心理・教育史）のデータを、教育法規と同じ項目の形にそろえる部品
- * ID の付け方: 問題 q-<分野>-001 / カード card-<分野>-01（一度付けた ID は変えない）
+/* 追加分野のデータを、教育法規と同じ項目の形にそろえる部品
+ * ID の付け方: 問題 q-<分野>-001 / カード card-<分野>-01 / セット set-<分野>-01（一度付けた ID は変えない）
  */
-window.HYOGO_EXTRA = { questions: [], cards: [] };
+window.HYOGO_EXTRA = { questions: [], cards: [], sets: [] };
 
 window.HYOGO_FIELD = function (fieldId, fieldName, checkedDate, sources) {
   "use strict";
@@ -12,22 +12,42 @@ window.HYOGO_FIELD = function (fieldId, fieldName, checkedDate, sources) {
   }
 
   return {
-    // type: "term"（用語） | "person"（人物） | "compare"（比較） | "timeline"（年表）
+    // 小テーマ（1セット：まず読む説明＋問題5問＋暗記カード3〜5枚）
+    set: function (s) {
+      window.HYOGO_EXTRA.sets.push({
+        id: s.id,
+        fieldId: fieldId,
+        fieldName: fieldName,
+        title: s.title,
+        recheck: !!s.recheck,
+        recheckNote: s.recheckNote || "",
+        guide: {
+          what: s.what,
+          why: s.why,
+          keywords: s.keywords || [],
+          pitfall: s.pitfall,
+          example: s.example,
+          source: source(s.src[0], s.src[1])
+        }
+      });
+    },
+    // type: "term"（用語） | "person"（人物） | "compare"（比較） | "timeline"（年表） | "formula"（公式・手順）
     card: function (c) {
       const keywords = [];
       c.text.forEach(function (seg) {
         (seg.match(/\{\{.+?\}\}/g) || []).forEach(function (m) { keywords.push(m.slice(2, -2)); });
       });
-      const labels = { term: "用語", person: "人物", compare: "比較", timeline: "年表" };
+      const labels = { term: "用語", person: "人物", compare: "比較", timeline: "年表", formula: "公式・手順" };
       window.HYOGO_EXTRA.cards.push({
         id: c.id,
+        setId: c.set || null,
         categoryId: fieldId,
         lawId: fieldId,
         lawName: fieldName,
         cardType: c.type,
         isCoreKihonho: false,
         chapter: c.group,
-        articleNo: labels[c.type],
+        articleNo: labels[c.type] || "要点",
         articleSort: window.HYOGO_EXTRA.cards.length,
         title: c.title,
         oneLine: c.one,
@@ -46,6 +66,7 @@ window.HYOGO_FIELD = function (fieldId, fieldName, checkedDate, sources) {
       choices.splice(q.pos, 0, q.answer);
       window.HYOGO_EXTRA.questions.push({
         id: q.id,
+        setId: q.set || null,
         categoryId: fieldId,
         lawId: fieldId,
         lawName: fieldName,

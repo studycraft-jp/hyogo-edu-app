@@ -1,7 +1,7 @@
 /* オフライン対応 Service Worker
  * 更新時は CACHE_VERSION を上げることで古いキャッシュを破棄し、利用者に更新を通知する
  */
-const CACHE_VERSION = "hyogo-edu-v5";
+const CACHE_VERSION = "hyogo-edu-v6";
 const PRECACHE_URLS = [
   "./",
   "./index.html",
@@ -16,6 +16,10 @@ const PRECACHE_URLS = [
   "./data/principle.js",
   "./data/psych.js",
   "./data/history.js",
+  "./data/elem-ja.js",
+  "./data/elem-math.js",
+  "./data/gen-info.js",
+  "./data/hyogo.js",
   "./icons/icon-192.png",
   "./icons/icon-512.png",
   "./icons/apple-touch-icon.png"
