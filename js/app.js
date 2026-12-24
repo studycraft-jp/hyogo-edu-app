@@ -74,7 +74,8 @@
         examDate: "", // 初期値は未設定（勝手な日付を入れない）
         dailyQuestions: 5, // 初期値5問
         dailyCards: 5, // 初期値5枚
-        theme: "auto"
+        theme: "auto",
+        focusMode: "kihon_gakushiki" // 'kihon_gakushiki'（初期値） | 'all'
       },
       questionRecords: {}, // { [qId]: { attempts, correct, lastResult, lastAnsweredAt, reviewStep, nextReviewDate } }
       cardRecords: {}, // { [cardId]: { status: 'unlearned'|'check'|'learned', reviews, lastReviewedAt, reviewStep, nextReviewDate } }
@@ -105,7 +106,8 @@
         examDate: typeof s.examDate === "string" && /^\d{4}-\d{2}-\d{2}$/.test(s.examDate) ? s.examDate : "",
         dailyQuestions: Number.isInteger(dq) && dq >= 1 && dq <= 30 ? dq : 5,
         dailyCards: Number.isInteger(dc) && dc >= 1 && dc <= 30 ? dc : 5,
-        theme: ["auto", "light", "dark"].includes(s.theme) ? s.theme : "auto"
+        theme: ["auto", "light", "dark"].includes(s.theme) ? s.theme : "auto",
+        focusMode: ["kihon_gakushiki", "all"].includes(s.focusMode) ? s.focusMode : "kihon_gakushiki"
       },
       questionRecords: obj.questionRecords && typeof obj.questionRecords === "object" ? obj.questionRecords : {},
       cardRecords: obj.cardRecords && typeof obj.cardRecords === "object" ? obj.cardRecords : {},
@@ -141,20 +143,141 @@
     return state.dailyLog[today];
   }
 
+  // ---------- メイン2法令（教育基本法＋学施規）判定・相互リンク・順序ガイド ----------
+  function isMainFocus(item) {
+    return !!(item && (item.lawId === "kihonho" || item.lawId === "gakushiki"));
+  }
+
+  // 教育基本法と学施規のつながり（条文に根拠がある対応関係のみ）
+  const CROSS_LAW_PAIRS = [
+    ["card-kihon-05", "card-gakushiki-06", "義務教育の理念（教基法5条）と小学校の教育課程（学施規50〜52条）"],
+    ["card-kihon-05", "card-gakushiki-03", "義務教育の保障（教基法5条）と学齢児童への懲戒制限（学施規26条）"],
+    ["card-kihon-06", "card-gakushiki-06", "体系的な学校教育（教基法6条）と小学校の教育課程（学施規50〜52条）"],
+    ["card-kihon-06", "card-gakushiki-01", "法律に定める学校（教基法6条）と学校教育法・施行令・学施規の位置付け"],
+    ["card-kihon-13", "card-gakushiki-12", "学校・家庭・地域の連携協力（教基法13条）と学校評議員（学施規49条）"],
+    ["card-kihon-16", "card-gakushiki-04", "教育行政（教基法16条）と設置者の定めによる職員会議（学施規48条）"],
+    ["card-kihon-16", "card-gakushiki-10", "教育行政（教基法16条）と学校評価・設置者への報告（学施規66〜68条）"],
+    ["card-kihon-18", "card-gakushiki-01", "法令の制定（教基法18条）と学校教育法・施行令・学施規の3段階"]
+  ];
+
+  function getCrossLawLinks(cardId, extraCardIds) {
+    const out = [];
+    const seen = new Set();
+    function add(targetId, label) {
+      if (!targetId || targetId === cardId || seen.has(targetId) || !CARD_MAP.has(targetId)) return;
+      seen.add(targetId);
+      out.push({ card: CARD_MAP.get(targetId), label: label || "" });
+    }
+    CROSS_LAW_PAIRS.forEach(([a, b, desc]) => {
+      if (a === cardId) add(b, desc);
+      else if (b === cardId) add(a, desc);
+    });
+    (extraCardIds || []).forEach((id) => add(id, ""));
+    return out;
+  }
+
+  const STUDY_GUIDE_STEPS = [
+    {
+      no: 1,
+      title: "教育基本法の全体像（前文と4つの章）",
+      cardId: "card-kihon-00",
+      setId: "set-kihon-01",
+      lawId: "kihonho",
+      checkCards: ["card-kihon-00"]
+    },
+    {
+      no: 2,
+      title: "教育基本法 第1条・第2条（目的と5つの目標）",
+      cardId: "card-kihon-01",
+      setId: "set-kihon-01",
+      lawId: "kihonho",
+      checkCards: ["card-kihon-01", "card-kihon-02"]
+    },
+    {
+      no: 3,
+      title: "学施規の教育課程（第50条〜第54条）",
+      cardId: "card-gakushiki-06",
+      setId: "set-gakushiki-02",
+      lawId: "gakushiki",
+      checkCards: ["card-gakushiki-06", "card-gakushiki-07"]
+    },
+    {
+      no: 4,
+      title: "教育基本法 第3条〜第6条（生涯学習・機会均等・義務教育・学校教育）",
+      cardId: "card-kihon-03",
+      setId: "set-kihon-02",
+      lawId: "kihonho",
+      checkCards: ["card-kihon-03", "card-kihon-04", "card-kihon-05", "card-kihon-06"]
+    },
+    {
+      no: 5,
+      title: "学施規の校長と学校運営（指導要録・出席簿・懲戒・職員会議など）",
+      cardId: "card-gakushiki-01",
+      setId: "set-gakushiki-01",
+      lawId: "gakushiki",
+      checkCards: ["card-gakushiki-01", "card-gakushiki-02", "card-gakushiki-04"]
+    },
+    {
+      no: 6,
+      title: "教育基本法 第7条〜第15条（教員・家庭・幼児・社会・連携・政治・宗教）",
+      cardId: "card-kihon-07",
+      setId: "set-kihon-03",
+      lawId: "kihonho",
+      checkCards: ["card-kihon-09", "card-kihon-10", "card-kihon-13", "card-kihon-14", "card-kihon-15"]
+    },
+    {
+      no: 7,
+      title: "学施規の校務分掌・主任・学校評議員・学校評価・学年と休業日",
+      cardId: "card-gakushiki-11",
+      setId: "set-gakushiki-03",
+      lawId: "gakushiki",
+      checkCards: ["card-gakushiki-09", "card-gakushiki-10", "card-gakushiki-11"]
+    },
+    {
+      no: 8,
+      title: "教育基本法 第16条〜第18条と全体の復習",
+      cardId: "card-kihon-16",
+      setId: null,
+      lawId: "kihonho",
+      checkCards: ["card-kihon-16", "card-kihon-17", "card-kihon-18"]
+    }
+  ];
+
+  function isGuideStepDone(step) {
+    const cardsOk = step.checkCards.length > 0 && step.checkCards.every((cid) => !CARD_MAP.has(cid) || getCardStatus(cid) === "learned");
+    if (cardsOk) return true;
+    if (step.setId && SET_MAP.has(step.setId)) {
+      const qs = ALL_QUESTIONS.filter((q) => q.setId === step.setId);
+      if (qs.length > 0 && qs.every((q) => state.questionRecords[q.id])) return true;
+    }
+    return false;
+  }
+
+  function sortDuePriority(list, records) {
+    return [...list].sort((a, b) => {
+      const pa = isMainFocus(a) ? 0 : 1;
+      const pb = isMainFocus(b) ? 0 : 1;
+      if (pa !== pb) return pa - pb;
+      return records[a.id].nextReviewDate.localeCompare(records[b.id].nextReviewDate);
+    });
+  }
+
   function getDueQuestions() {
     const today = getTodayStr();
-    return ALL_QUESTIONS.filter((q) => {
+    const list = ALL_QUESTIONS.filter((q) => {
       const rec = state.questionRecords[q.id];
       return rec && rec.nextReviewDate && rec.nextReviewDate <= today;
     });
+    return sortDuePriority(list, state.questionRecords);
   }
 
   function getDueCards() {
     const today = getTodayStr();
-    return ALL_CARDS.filter((c) => {
+    const list = ALL_CARDS.filter((c) => {
       const rec = state.cardRecords[c.id];
       return rec && rec.nextReviewDate && rec.nextReviewDate <= today;
     });
+    return sortDuePriority(list, state.cardRecords);
   }
 
   function recordQuestionAnswer(q, isCorrect, isDontKnow) {
@@ -273,12 +396,13 @@
     const limit = state.settings.dailyQuestions;
     const due = getDueQuestions();
     const dueIds = new Set(due.map((q) => q.id));
-    due.sort((a, b) => state.questionRecords[a.id].nextReviewDate.localeCompare(state.questionRecords[b.id].nextReviewDate));
-    const unseen = mixByCategory(
-      ALL_QUESTIONS.filter((q) => !state.questionRecords[q.id] && !dueIds.has(q.id)),
-      ALL_QUESTIONS.filter((q) => state.questionRecords[q.id])
-    );
-    const rest = ALL_QUESTIONS.filter((q) => state.questionRecords[q.id] && !dueIds.has(q.id));
+    const focusOnly = state.settings.focusMode === "kihon_gakushiki";
+    const pool = focusOnly ? ALL_QUESTIONS.filter(isMainFocus) : ALL_QUESTIONS;
+    const unseenRaw = pool.filter((q) => !state.questionRecords[q.id] && !dueIds.has(q.id));
+    const unseen = focusOnly
+      ? unseenRaw
+      : mixByCategory(unseenRaw, ALL_QUESTIONS.filter((q) => state.questionRecords[q.id]));
+    const rest = pool.filter((q) => state.questionRecords[q.id] && !dueIds.has(q.id));
     return [...due, ...unseen, ...rest].slice(0, limit);
   }
 
@@ -286,14 +410,15 @@
     const limit = state.settings.dailyCards;
     const due = getDueCards();
     const dueIds = new Set(due.map((c) => c.id));
-    const check = ALL_CARDS.filter((c) => getCardStatus(c.id) === "check" && !dueIds.has(c.id));
+    const focusOnly = state.settings.focusMode === "kihon_gakushiki";
+    const pool = focusOnly ? ALL_CARDS.filter(isMainFocus) : ALL_CARDS;
+    const check = pool.filter((c) => getCardStatus(c.id) === "check" && !dueIds.has(c.id));
     const checkIds = new Set(check.map((c) => c.id));
-    due.sort((a, b) => state.cardRecords[a.id].nextReviewDate.localeCompare(state.cardRecords[b.id].nextReviewDate));
-    const unseen = mixByCategory(
-      ALL_CARDS.filter((c) => getCardStatus(c.id) === "unlearned" && !dueIds.has(c.id) && !checkIds.has(c.id)),
-      ALL_CARDS.filter((c) => getCardStatus(c.id) !== "unlearned")
-    );
-    const rest = ALL_CARDS.filter((c) => !dueIds.has(c.id) && !checkIds.has(c.id) && getCardStatus(c.id) === "learned");
+    const unseenRaw = pool.filter((c) => getCardStatus(c.id) === "unlearned" && !dueIds.has(c.id) && !checkIds.has(c.id));
+    const unseen = focusOnly
+      ? unseenRaw
+      : mixByCategory(unseenRaw, ALL_CARDS.filter((c) => getCardStatus(c.id) !== "unlearned"));
+    const rest = pool.filter((c) => !dueIds.has(c.id) && !checkIds.has(c.id) && getCardStatus(c.id) === "learned");
     return [...due, ...check, ...unseen, ...rest].slice(0, limit);
   }
 
@@ -485,6 +610,49 @@
     const kihonLearned = getKihonhoMasteredCount();
     const kihonTotal = CORE_KIHONHO_CARDS.length;
 
+    // メイン2法令（教育基本法・学校教育法施行規則）の大きな進捗カード用集計
+    function mainLawStats(lawId) {
+      const qs = ALL_QUESTIONS.filter((q) => q.lawId === lawId);
+      const solved = qs.filter((q) => state.questionRecords[q.id]).length;
+      let attempts = 0;
+      let correct = 0;
+      qs.forEach((q) => {
+        const r = state.questionRecords[q.id];
+        if (r) {
+          attempts += r.attempts;
+          correct += r.correct;
+        }
+      });
+      const acc = attempts > 0 ? `${Math.round((correct / attempts) * 100)}%` : "未挑戦";
+      const cards = ALL_CARDS.filter((c) => c.lawId === lawId);
+      const learned = cards.filter((c) => getCardStatus(c.id) === "learned").length;
+      const pctCard = cards.length > 0 ? Math.round((learned / cards.length) * 100) : 0;
+      return { totalQ: qs.length, solved, acc, attempts, correct, totalC: cards.length, learned, pctCard };
+    }
+
+    const kihonSt = mainLawStats("kihonho");
+    const gakuSt = mainLawStats("gakushiki");
+    const isFocusMain = state.settings.focusMode === "kihon_gakushiki";
+    const guideDoneCount = STUDY_GUIDE_STEPS.filter(isGuideStepDone).length;
+
+    const guideStepsHtml = STUDY_GUIDE_STEPS.map((st) => {
+      const done = isGuideStepDone(st);
+      const hasSet = st.setId && SET_MAP.has(st.setId);
+      const hasCard = st.cardId && CARD_MAP.has(st.cardId);
+      return `
+        <li class="guide-item ${done ? "is-done" : ""}">
+          <div class="guide-top">
+            <div class="guide-step-title">${st.no}. ${escapeHtml(st.title)}</div>
+            <span class="badge ${done ? "badge-ok" : ""}">${done ? "済" : "これから"}</span>
+          </div>
+          <div class="guide-actions">
+            ${hasCard ? `<button type="button" class="btn btn-sub btn-sm" data-action="guide-to-card" data-card-id="${st.cardId}">暗記カード</button>` : ""}
+            <button type="button" class="btn btn-navy btn-sm" data-action="guide-to-quiz" data-law="${st.lawId}" data-set="${hasSet ? st.setId : ""}">問題へ</button>
+          </div>
+        </li>
+      `;
+    }).join("");
+
     // 分野別（法令別）の集計
     const lawRowsHtml = SUBJECTS.laws.map((law) => {
       const qs = ALL_QUESTIONS.filter((q) => q.lawId === law.id);
@@ -537,7 +705,40 @@
     container.innerHTML = `
       ${countdownHtml}
 
+      <div class="focus-banner">
+        <div>
+          <div class="focus-banner-label">今のメイン（設定で変更できます）</div>
+          <div class="focus-banner-title">${isFocusMain ? "今のメイン：教育基本法・学校教育法施行規則" : "今のメイン：全分野"}</div>
+        </div>
+        <button type="button" class="btn btn-sub btn-sm" data-action="go-settings">変更</button>
+      </div>
+
+      <div class="main-focus-grid">
+        <button type="button" class="focus-card" data-action="open-law-practice" data-law="kihonho">
+          <div class="focus-card-head">
+            <span class="focus-card-title">教育基本法</span>
+            <span class="badge ${kihonSt.attempts > 0 && kihonSt.correct / kihonSt.attempts >= 0.8 ? "badge-ok" : "badge-navy"}">正答率 ${kihonSt.acc}</span>
+          </div>
+          <div class="focus-card-stats">
+            前文＋全18条：${kihonLearned}/${kihonTotal}条 覚えた ／ カード計 ${kihonSt.learned}/${kihonSt.totalC}枚 ／ 問題 ${kihonSt.solved}/${kihonSt.totalQ}問
+          </div>
+          <div class="prog-bar"><span class="${kihonSt.pctCard === 100 ? "is-ok" : ""}" style="width:${kihonSt.pctCard}%"></span></div>
+        </button>
+
+        <button type="button" class="focus-card" data-action="open-law-practice" data-law="gakushiki">
+          <div class="focus-card-head">
+            <span class="focus-card-title">学校教育法施行規則（学施規）</span>
+            <span class="badge ${gakuSt.attempts > 0 && gakuSt.correct / gakuSt.attempts >= 0.8 ? "badge-ok" : "badge-navy"}">正答率 ${gakuSt.acc}</span>
+          </div>
+          <div class="focus-card-stats">
+            暗記カード ${gakuSt.learned}/${gakuSt.totalC}枚 覚えた ／ 問題 ${gakuSt.solved}/${gakuSt.totalQ}問
+          </div>
+          <div class="prog-bar"><span class="${gakuSt.pctCard === 100 ? "is-ok" : ""}" style="width:${gakuSt.pctCard}%"></span></div>
+        </button>
+      </div>
+
       <h2 class="sec-head">今日やること</h2>
+      <p class="sec-sub">${isFocusMain ? "新規の問題と暗記は「教育基本法・学施規」から出題します（復習もこの2つを優先表示）。" : "全分野からバランスよく出題します。"}</p>
       <div class="today-box">
         <div class="ring-wrap" aria-label="今日の進み具合 ${pct}%">
           <svg class="ring-svg" viewBox="0 0 88 88">
@@ -566,32 +767,26 @@
         </div>
       </div>
 
-      <div class="btn-row" style="margin-bottom: 10px;">
+      <div class="btn-row" style="margin-bottom: 14px;">
         <button type="button" class="btn btn-primary" data-action="start-today-quiz">今日の問題へ</button>
         <button type="button" class="btn btn-navy" data-action="start-today-cards">今日の暗記へ</button>
       </div>
 
-      <h2 class="sec-head">教育基本法の進み具合</h2>
-      <div class="card">
-        <div style="display:flex; justify-content:space-between; align-items:baseline; gap:8px; margin-bottom:8px;">
-          <b>前文＋第1条〜第18条</b>
-          <span style="font-size:20px; font-weight:800; color:var(--navy);">${kihonLearned} / ${kihonTotal} 条</span>
+      <h2 class="sec-head">勉強の順序ガイド（${guideDoneCount}/${STUDY_GUIDE_STEPS.length} 済）</h2>
+      <p class="sec-sub">上から順に進めると、教育基本法と学施規のつながりが自然にわかります。終わったステップには「済」が付きます。</p>
+      <ul class="guide-list">${guideStepsHtml}</ul>
+
+      <details class="other-fields-details">
+        <summary>その他の分野の進み具合を見る（演習・暗記タブからも選べます）</summary>
+        <div style="margin-top:10px;">
+          <h3 class="sec-head" style="font-size:15px; margin-top:4px;">分野別</h3>
+          <ul class="flat-list">${categoryRowsHtml()}</ul>
+          <h3 class="sec-head" style="font-size:15px;">教育法規（法令別）</h3>
+          <ul class="flat-list">${lawRowsHtml}</ul>
+          <h3 class="sec-head" style="font-size:15px;">今後追加予定の分野</h3>
+          <ul class="flat-list">${futureRowsHtml}</ul>
         </div>
-        <div class="prog-bar" style="margin-bottom:12px;">
-          <span class="${kihonLearned === kihonTotal ? "is-ok" : ""}" style="width:${Math.round((kihonLearned / kihonTotal) * 100)}%"></span>
-        </div>
-        <button type="button" class="btn btn-sub btn-block btn-sm" data-action="go-kihonho">教育基本法を覚える</button>
-      </div>
-
-      <h2 class="sec-head">分野別の正答率と暗記の進み具合</h2>
-      <ul class="flat-list">${categoryRowsHtml()}</ul>
-
-      <h2 class="sec-head">教育法規（法令別）</h2>
-      <ul class="flat-list">${lawRowsHtml}</ul>
-
-      <h2 class="sec-head">今後追加予定の分野</h2>
-      <p class="sec-sub">以下の分野は、まだ問題がありません。</p>
-      <ul class="flat-list">${futureRowsHtml}</ul>
+      </details>
     `;
   }
 
@@ -989,6 +1184,22 @@
                   <p>${escapeHtml(card.related.join(" ／ "))}</p>
                 </div>
               ` : ""}
+              ${(() => {
+                const links = getCrossLawLinks(card.id, card.relatedCards);
+                if (links.length === 0) return "";
+                return `
+                  <div class="cross-links-box">
+                    <div class="detail-label">つながるもう一方の法令の条文へ移動</div>
+                    <div class="cross-link-list">
+                      ${links.map((lk) => `
+                        <button type="button" class="btn btn-sub btn-sm btn-block" data-action="jump-to-card" data-card-id="${lk.card.id}">
+                          ${escapeHtml(lk.card.lawName)}：${escapeHtml(lk.card.title)} を開く
+                        </button>
+                      `).join("")}
+                    </div>
+                  </div>
+                `;
+              })()}
               <div class="source-box">
                 出典：${card.source.url ? `<a href="${escapeHtml(card.source.url)}" target="_blank" rel="noopener noreferrer">${escapeHtml(card.source.name)}</a>` : escapeHtml(card.source.name)} ${escapeHtml(card.source.article)}（確認日：${escapeHtml(card.source.checkedDate)}）<br>
                 ${card.source.url ? `<a href="${escapeHtml(card.source.url)}" target="_blank" rel="noopener noreferrer">${escapeHtml(card.source.url)}</a>` : ""}
@@ -1412,6 +1623,22 @@
               ${!isCorrect ? `<p class="flat-meta" style="margin-top:6px;">対応する暗記カードは、暗記の復習（1日後）にも追加されました。</p>` : ""}
             </div>
           ` : ""}
+          ${(() => {
+            const links = getCrossLawLinks(q.cardId, q.relatedCards);
+            if (links.length === 0) return "";
+            return `
+              <div class="cross-links-box">
+                <div class="detail-label">関係するもう一方の法令の条文へ</div>
+                <div class="cross-link-list">
+                  ${links.map((lk) => `
+                    <button type="button" class="btn btn-sub btn-sm btn-block" data-action="jump-to-card" data-card-id="${lk.card.id}">
+                      ${escapeHtml(lk.card.lawName)}：${escapeHtml(lk.card.title)} を見る
+                    </button>
+                  `).join("")}
+                </div>
+              </div>
+            `;
+          })()}
         </div>
 
         <button type="button" class="btn btn-primary btn-block" data-action="next-question">
@@ -1637,6 +1864,15 @@
       <ul class="flat-list">${lawRows}</ul>
 
       <h2 class="sec-head" id="settingsAnchor">設定</h2>
+      <div class="form-group">
+        <span class="form-label">今のメイン（「今日やること」の出し方）</span>
+        <div class="segments" style="margin-bottom:4px;">
+          <button type="button" class="seg-btn ${state.settings.focusMode === "kihon_gakushiki" ? "active" : ""}" data-action="set-focus-mode" data-val="kihon_gakushiki">教育基本法と学施規</button>
+          <button type="button" class="seg-btn ${state.settings.focusMode === "all" ? "active" : ""}" data-action="set-focus-mode" data-val="all">全分野</button>
+        </div>
+        <p class="flat-meta">演習・暗記タブでは、どの設定でも他の分野を手で選んで勉強できます。</p>
+      </div>
+
       <div class="form-group">
         <label class="form-label" for="examDateInput">試験日（未確定なら空欄のままで使えます）</label>
         <div class="form-row">
@@ -2020,7 +2256,7 @@
         const cid = actEl.dataset.cardId;
         const card = CARD_MAP.get(cid);
         if (!card) return;
-        ui.memReturnContext = { tab: "practice" };
+        if (ui.activeTab !== "memorize") ui.memReturnContext = { tab: ui.activeTab };
         setMemSubject(card.categoryId);
         ui.memFilter = filterFor(card);
         ui.memCardList = [card];
@@ -2039,11 +2275,49 @@
       }
 
       case "flip-flash":
-        // リンククリック時はめくらない
-        if (e.target.closest("a")) return;
+        // リンク・ボタンクリック時はめくらない
+        if (e.target.closest("a, button")) return;
         ui.flashFlipped = !ui.flashFlipped;
         renderMemorize();
         break;
+
+      case "set-focus-mode": {
+        const val = actEl.dataset.val;
+        if (val === "kihon_gakushiki" || val === "all") {
+          state.settings.focusMode = val;
+          saveState();
+          renderRecord();
+          showToast(val === "kihon_gakushiki" ? "今のメインを「教育基本法と学施規」にしました" : "今のメインを「全分野」にしました");
+        }
+        break;
+      }
+
+      case "guide-to-card": {
+        const cid = actEl.dataset.cardId;
+        const card = CARD_MAP.get(cid);
+        if (!card) return;
+        ui.memReturnContext = { tab: "home" };
+        setMemSubject(card.categoryId);
+        ui.memFilter = filterFor(card);
+        const filtered = getFilteredCards();
+        const foundIdx = filtered.findIndex((c) => c.id === cid);
+        ui.memCardList = foundIdx >= 0 ? filtered : [card];
+        ui.memCardIdx = foundIdx >= 0 ? foundIdx : 0;
+        ui.flashFlipped = false;
+        ui.memMode = "flash";
+        switchTab("memorize");
+        break;
+      }
+
+      case "guide-to-quiz": {
+        const lawId = actEl.dataset.law;
+        const setId = actEl.dataset.set;
+        ui.quizSession = null;
+        ui.practiceLawId = lawId || null;
+        ui.practiceSetId = setId && SET_MAP.has(setId) ? setId : null;
+        switchTab("practice");
+        break;
+      }
 
       case "toggle-flash-front":
         ui.flashFrontType = ui.flashFrontType === "title" ? "blank" : "title";

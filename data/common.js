@@ -3,8 +3,9 @@
  */
 window.HYOGO_EXTRA = { questions: [], cards: [], sets: [] };
 
-window.HYOGO_FIELD = function (fieldId, fieldName, checkedDate, sources) {
+window.HYOGO_FIELD = function (fieldId, fieldName, checkedDate, sources, categoryIdOverride) {
   "use strict";
+  const catId = categoryIdOverride || fieldId;
   function source(key, article) {
     const s = sources[key];
     if (!s) throw new Error("出典キーがありません: " + key);
@@ -41,13 +42,13 @@ window.HYOGO_FIELD = function (fieldId, fieldName, checkedDate, sources) {
       window.HYOGO_EXTRA.cards.push({
         id: c.id,
         setId: c.set || null,
-        categoryId: fieldId,
+        categoryId: catId,
         lawId: fieldId,
         lawName: fieldName,
         cardType: c.type,
         isCoreKihonho: false,
         chapter: c.group,
-        articleNo: labels[c.type] || "要点",
+        articleNo: c.articleNo || labels[c.type] || "要点",
         articleSort: window.HYOGO_EXTRA.cards.length,
         title: c.title,
         oneLine: c.one,
@@ -57,6 +58,7 @@ window.HYOGO_FIELD = function (fieldId, fieldName, checkedDate, sources) {
         example: c.example,
         pitfall: c.pitfall,
         related: c.related || [],
+        relatedCards: c.relatedCards || [],
         source: source(c.src[0], c.src[1])
       });
     },
@@ -67,12 +69,13 @@ window.HYOGO_FIELD = function (fieldId, fieldName, checkedDate, sources) {
       window.HYOGO_EXTRA.questions.push({
         id: q.id,
         setId: q.set || null,
-        categoryId: fieldId,
+        categoryId: catId,
         lawId: fieldId,
         lawName: fieldName,
         format: q.format || "choice",
         scene: !!q.scene,
         cardId: q.card,
+        relatedCards: q.relatedCards || [],
         prompt: q.prompt,
         choices: choices,
         answerIndex: q.pos,
