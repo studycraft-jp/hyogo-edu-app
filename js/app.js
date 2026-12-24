@@ -235,9 +235,9 @@
     },
     {
       no: 8,
-      title: "教育基本法 第16条〜第18条と全体の復習",
+      title: "教育基本法 第14条〜第18条と全体の復習",
       cardId: "card-kihon-16",
-      setId: null,
+      setId: "set-kihon-04",
       lawId: "kihonho",
       checkCards: ["card-kihon-16", "card-kihon-17", "card-kihon-18"]
     }
