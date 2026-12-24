@@ -1311,6 +1311,8 @@ body:has(.view.active .action-dock) .toast { bottom: calc(160px + env(safe-area-
 
 /* 戻るボタンはスクロールしても上に残る */
 .back-btn {
+  display: flex;
+  width: max-content;
   position: sticky;
   top: calc(env(safe-area-inset-top, 0px) + 8px);
   z-index: 20;
