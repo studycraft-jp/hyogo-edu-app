@@ -1,7 +1,7 @@
 /* オフライン対応 Service Worker
  * 更新時は CACHE_VERSION を上げることで古いキャッシュを破棄し、利用者に更新を通知する
  */
-const CACHE_VERSION = "hyogo-edu-v4";
+const CACHE_VERSION = "hyogo-edu-v5";
 const PRECACHE_URLS = [
   "./",
   "./index.html",
