@@ -257,6 +257,9 @@ a {
 }
 
 .btn-block {
+  white-space: normal;
+  min-width: 0;
+  line-height: 1.4;
   width: 100%;
 }
 
@@ -1268,10 +1271,21 @@ a {
 }
 
 /* 暗記：2法令の切り替え */
-.law-switch { margin-bottom: 8px; }
-.other-select { width: 100%; margin-bottom: 12px; font-size: 14px; }
-.mode-row { gap: 6px; }
-.mode-row .seg-btn { flex: 1 1 auto; padding: 9px 8px; }
+/* 暗記の上部：法令・覚え方を1行ずつに */
+.law-switch { display: grid; grid-template-columns: minmax(0, 1.3fr) minmax(0, 1fr) 84px; gap: 6px; margin-bottom: 6px; }
+.law-switch .seg-btn { min-height: 48px; padding: 9px 4px; }
+.other-select { -webkit-appearance: none; appearance: none; text-align: center; width: 100%; min-width: 0; min-height: 48px; border: none; border-radius: 12px; background: var(--surface-sub); color: var(--ink); font: inherit; font-size: 14px; font-weight: 800; padding: 0 4px; text-overflow: ellipsis; }
+.other-select.active { box-shadow: inset 0 0 0 2px var(--navy); }
+.mode-row { gap: 6px; flex-wrap: nowrap; margin-bottom: 10px; }
+.mode-row .seg-btn { flex: 1 1 0; min-width: 0; padding: 9px 4px; }
+.one-row { flex-wrap: nowrap; gap: 6px; }
+.one-row .seg-btn { flex: 1 1 0; min-width: 0; padding: 9px 2px; }
+@media (max-width: 359px) { .mode-row .seg-btn, .one-row .seg-btn { font-size: 12px; } .action-dock .btn { padding-left: 4px; padding-right: 4px; font-size: 14px; } }
+.mem-head-right { display: flex; align-items: center; gap: 8px; }
+.opt-toggle { min-height: 44px; border: none; background: none; color: var(--navy); font: inherit; font-size: 14px; font-weight: 800; padding: 0 4px; }
+.mem-options { margin-bottom: 10px; }
+.mem-options .segments { margin-bottom: 8px; }
+.flash-meta { display: flex; justify-content: space-between; align-items: center; margin-bottom: 8px; }
 
 /* 下に固定する操作列（覚えた・次の問題へ） */
 .action-dock {

@@ -460,6 +460,8 @@
     numQuizAnswered: null,
     memReturnContext: null, // 解説から暗記カードに飛んだときの戻り先
 
+    memOptOpen: false, // 暗記の設定欄を開いているか
+
     // 読む状態
     yomuLaw: null, // 読んでいる法令（nullは目次）
     yomuTocLaw: "kihonho",
@@ -1117,6 +1119,7 @@
       .filter(([k]) => k === "all" || ALL_CARDS.some((c) => c.categoryId === ui.memSubject && c.cardType === k));
     const canMatch = !isLaw && (matchPool("person").length >= 4 || matchPool("term").length >= 4);
     if (ui.memMode === "match" && !canMatch) ui.memMode = "list";
+    if (ui.memMode === "numquiz" && !(isLaw && ui.memFilter === "kihonho")) ui.memMode = "list";
     const container = document.getElementById("view-memorize");
     const kihonLearned = getKihonhoMasteredCount();
     const kihonTotal = CORE_KIHONHO_CARDS.length;
@@ -1129,40 +1132,53 @@
     const isGaku = ui.memSubject === "gakushiki";
     const opt = (value, name, selected) => `<option value="${value}" ${selected ? "selected" : ""}>${escapeHtml(name)}</option>`;
 
+    const hasTypes = !isLaw;
+    const hasOptions = hasTypes || ui.memMode === "flash";
+    const activeType = hasTypes && ui.memFilter !== "all" ? typeLabels.find(([k]) => k === ui.memFilter) : null;
     const headerHtml = `
       ${returnBtnHtml}
       <div style="display:flex; justify-content:space-between; align-items:baseline; gap:8px; flex-wrap:wrap;">
         <h2 class="sec-head" style="margin-top:4px;">暗記カード</h2>
-        <span class="badge badge-navy">${isKihon ? `教育基本法 ${kihonLearned}/${kihonTotal}条 覚えた` : isLaw ? "教育法規" : `${stats.learned}/${stats.cards}枚 覚えた`}</span>
+        <div class="mem-head-right">
+          <span class="badge badge-navy">${isKihon ? `教育基本法 ${kihonLearned}/${kihonTotal}条 覚えた` : isLaw ? "教育法規" : `${stats.learned}/${stats.cards}枚 覚えた`}</span>
+          ${hasOptions ? `<button type="button" class="opt-toggle" aria-expanded="${!!ui.memOptOpen}" data-action="mem-opt">${activeType ? activeType[1] : "設定"} ${ui.memOptOpen ? "▴" : "▾"}</button>` : ""}
+        </div>
       </div>
 
-      <div class="btn-row law-switch">
-        <button type="button" class="btn ${isKihon ? "btn-navy" : "btn-sub"}" aria-pressed="${isKihon}" data-action="mem-law" data-val="kihonho">教育基本法</button>
-        <button type="button" class="btn ${isGaku ? "btn-navy" : "btn-sub"}" aria-pressed="${isGaku}" data-action="mem-law" data-val="gakushiki">学施規</button>
+      <div class="law-switch">
+        <button type="button" class="seg-btn ${isKihon ? "active" : ""}" aria-pressed="${isKihon}" data-action="mem-law" data-val="kihonho">教育基本法</button>
+        <button type="button" class="seg-btn ${isGaku ? "active" : ""}" aria-pressed="${isGaku}" data-action="mem-law" data-val="gakushiki">学施規</button>
+        <select id="memSubjectSelect" class="other-select ${isKihon || isGaku ? "" : "active"}" aria-label="ほかの分野・法令を選ぶ">
+          ${isKihon || isGaku ? '<option value="" selected disabled>ほか ▾</option>' : ""}
+          ${opt("law:other", "他の法令", isLaw && ui.memFilter === "other")}
+          ${opt("law:compare", "比較カード", isLaw && ui.memFilter === "compare")}
+          ${CATEGORIES.filter((cat) => cat.id !== LAW_CATEGORY && cat.id !== "gakushiki")
+            .map((cat) => opt(cat.id, cat.name, ui.memSubject === cat.id)).join("")}
+        </select>
       </div>
-      <select id="memSubjectSelect" class="input-box other-select" aria-label="ほかの分野・法令を選ぶ">
-        ${isKihon || isGaku ? '<option value="" selected disabled>ほかの分野・法令を選ぶ</option>' : ""}
-        ${opt("law:other", "その他の法令", isLaw && ui.memFilter === "other")}
-        ${opt("law:compare", "比較カード（教育法規）", isLaw && ui.memFilter === "compare")}
-        ${CATEGORIES.filter((cat) => cat.id !== LAW_CATEGORY && cat.id !== "gakushiki")
-          .map((cat) => opt(cat.id, cat.name, ui.memSubject === cat.id)).join("")}
-      </select>
-
-      ${isLaw ? "" : `
-      <div class="segments" role="tablist" aria-label="カードの切り替え">
-        ${typeLabels.map(([k, label]) => `<button type="button" class="seg-btn ${ui.memFilter === k ? "active" : ""}" data-action="mem-filter" data-val="${k}">${label}</button>`).join("")}
-      </div>`}
 
       <div class="segments mode-row" role="tablist" aria-label="覚え方の切り替え">
         <button type="button" class="seg-btn ${ui.memMode === "list" ? "active" : ""}" data-action="mem-mode" data-val="list">一覧</button>
         <button type="button" class="seg-btn ${ui.memMode === "flash" ? "active" : ""}" data-action="mem-mode" data-val="flash">カード</button>
         <button type="button" class="seg-btn ${ui.memMode === "cloze" ? "active" : ""}" data-action="mem-mode" data-val="cloze">穴埋め</button>
-        ${isLaw
+        ${isKihon
           ? `<button type="button" class="seg-btn ${ui.memMode === "numquiz" ? "active" : ""}" data-action="mem-mode" data-val="numquiz">条番号当て</button>`
           : canMatch
             ? `<button type="button" class="seg-btn ${ui.memMode === "match" ? "active" : ""}" data-action="mem-mode" data-val="match">当てっこ</button>`
             : ""}
       </div>
+
+      ${hasOptions && ui.memOptOpen ? `
+      <div class="mem-options">
+        ${hasTypes ? `
+        <div class="segments" role="tablist" aria-label="カードの種類">
+          ${typeLabels.map(([k, label]) => `<button type="button" class="seg-btn ${ui.memFilter === k ? "active" : ""}" data-action="mem-filter" data-val="${k}">${label}</button>`).join("")}
+        </div>` : ""}
+        ${ui.memMode === "flash" ? `
+        <button type="button" class="btn btn-sub btn-sm" data-action="toggle-flash-front">
+          表：${ui.flashFrontType === "title" ? (isLaw ? "条番号と見出し" : "見出し") : "キーワード穴"}
+        </button>` : ""}
+      </div>` : ""}
     `;
 
     let bodyHtml = "";
@@ -1237,14 +1253,9 @@
           : "";
 
         bodyHtml = `
-          <div style="display:flex; justify-content:space-between; align-items:center; gap:8px; margin-bottom:10px; flex-wrap:wrap;">
-            <span class="flat-meta">${idx + 1} / ${list.length} 枚目（${escapeHtml(card.lawName)}）</span>
-            <div style="display:flex; gap:6px; align-items:center;">
-              ${statusBadgeHtml(st)}
-              <button type="button" class="btn btn-sub btn-sm" data-action="toggle-flash-front">
-                表：${ui.flashFrontType === "title" ? (isLaw ? "条番号と見出し" : "見出し") : "キーワード穴"}
-              </button>
-            </div>
+          <div class="flash-meta">
+            <span class="flat-meta">${idx + 1} / ${list.length} 枚目</span>
+            ${statusBadgeHtml(st)}
           </div>
 
           <div class="card flash-surface" data-action="flip-flash" role="button" tabindex="0" aria-label="カードをめくる">
@@ -1340,10 +1351,10 @@
             ${statusBadgeHtml(getCardStatus(card.id))}
           </div>
 
-          <div class="segments" aria-label="隠す段階">
-            <button type="button" class="seg-btn ${ui.clozeLevel === 1 ? "active" : ""}" data-action="cloze-level" data-val="1">段階1：1か所隠す</button>
-            <button type="button" class="seg-btn ${ui.clozeLevel === 2 ? "active" : ""}" data-action="cloze-level" data-val="2">段階2：複数隠す</button>
-            <button type="button" class="seg-btn ${ui.clozeLevel === 3 ? "active" : ""}" data-action="cloze-level" data-val="3">段階3：全文隠す</button>
+          <div class="segments one-row" aria-label="隠す段階">
+            <button type="button" class="seg-btn ${ui.clozeLevel === 1 ? "active" : ""}" data-action="cloze-level" data-val="1">1か所隠す</button>
+            <button type="button" class="seg-btn ${ui.clozeLevel === 2 ? "active" : ""}" data-action="cloze-level" data-val="2">複数隠す</button>
+            <button type="button" class="seg-btn ${ui.clozeLevel === 3 ? "active" : ""}" data-action="cloze-level" data-val="3">全文隠す</button>
           </div>
 
           <div class="card">
@@ -1374,10 +1385,10 @@
 
       bodyHtml = `
         <p class="sec-sub">教育基本法（前文＋第1〜18条）の条番号と見出し・キーワードを3方向で覚えるミニクイズです。</p>
-        <div class="segments" aria-label="出題方向">
-          <button type="button" class="seg-btn ${ui.numQuizDir === "title_to_no" ? "active" : ""}" data-action="numquiz-dir" data-val="title_to_no">見出し→条番号</button>
-          <button type="button" class="seg-btn ${ui.numQuizDir === "no_to_title" ? "active" : ""}" data-action="numquiz-dir" data-val="no_to_title">条番号→見出し</button>
-          <button type="button" class="seg-btn ${ui.numQuizDir === "kw_to_no" ? "active" : ""}" data-action="numquiz-dir" data-val="kw_to_no">キーワード→条番号</button>
+        <div class="segments one-row" aria-label="出題方向">
+          <button type="button" class="seg-btn ${ui.numQuizDir === "title_to_no" ? "active" : ""}" data-action="numquiz-dir" data-val="title_to_no">見出し→番号</button>
+          <button type="button" class="seg-btn ${ui.numQuizDir === "no_to_title" ? "active" : ""}" data-action="numquiz-dir" data-val="no_to_title">番号→見出し</button>
+          <button type="button" class="seg-btn ${ui.numQuizDir === "kw_to_no" ? "active" : ""}" data-action="numquiz-dir" data-val="kw_to_no">語句→番号</button>
         </div>
 
         <div class="card">
@@ -1576,7 +1587,7 @@
           <h2 class="sec-head">${escapeHtml(law.name)}</h2>
           <p class="sec-sub">${escapeHtml(law.summary.lead)}</p>
 
-          <button type="button" class="btn btn-primary btn-block" style="margin-bottom:16px;" data-action="start-law-quiz" data-law="${law.id}">${escapeHtml(law.name)} 全${lawQuestions.length}問をまとめて解く</button>
+          <button type="button" class="btn btn-primary btn-block" style="margin-bottom:16px;" data-action="start-law-quiz" data-law="${law.id}">全${lawQuestions.length}問をまとめて解く</button>
 
           <h3 class="sec-head" style="font-size:17px;">小テーマを選ぶ（説明＋5問＋暗記カード）</h3>
           <ul class="flat-list">
@@ -2384,6 +2395,11 @@
       case "mem-finish":
         ui.memDone = false;
         switchTab("home");
+        break;
+
+      case "mem-opt":
+        ui.memOptOpen = !ui.memOptOpen;
+        renderMemorize();
         break;
 
       case "mem-law": {
