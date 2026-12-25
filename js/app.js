@@ -460,6 +460,10 @@
     numQuizAnswered: null,
     memReturnContext: null, // 解説から暗記カードに飛んだときの戻り先
 
+    // 読む状態
+    yomuLaw: null, // 読んでいる法令（nullは目次）
+    yomuTocLaw: "kihonho",
+
     // 演習・クイズ状態
     practiceLawId: null, // null=分野・法令選択, lawId=分野または法令画面
     practiceSetId: null, // 小テーマ（1セット）選択時のID
@@ -500,7 +504,8 @@
     return [
       ui.activeTab,
       ui.activeTab === "practice" ? `${ui.practiceLawId || ""}/${ui.practiceSetId || ""}/${ui.quizSession ? "quiz" : ""}` : "",
-      ui.activeTab === "memorize" && ui.memReturnContext ? "from" : ""
+      ui.activeTab === "memorize" && ui.memReturnContext ? "from" : "",
+      ui.activeTab === "yomu" ? ui.yomuLaw || "" : ""
     ].join("|");
   }
 
@@ -584,9 +589,16 @@
     updateReviewBadge();
     if (ui.activeTab === "home") renderHome();
     else if (ui.activeTab === "memorize") renderMemorize();
+    else if (ui.activeTab === "yomu") renderYomu();
     else if (ui.activeTab === "practice") renderPractice();
     else if (ui.activeTab === "review") renderReview();
     else if (ui.activeTab === "record") renderRecord();
+  }
+
+  function renderYomu() {
+    const container = document.getElementById("view-yomu");
+    if (ui.yomuLaw) window.HYOGO_YOMU_VIEW.renderRead(container, ui.yomuLaw);
+    else window.HYOGO_YOMU_VIEW.renderToc(container, ui.yomuTocLaw);
   }
 
   function categoryStats(catId) {
@@ -2173,6 +2185,10 @@
           ui.memCardIdx = 0;
           renderMemorize();
         }
+        if (ui.activeTab === "yomu" && ui.yomuLaw) {
+          ui.yomuLaw = null;
+          renderYomu();
+        }
         window.scrollTo({ top: 0, behavior: "smooth" });
         return;
       }
@@ -2380,6 +2396,32 @@
         renderMemorize();
         break;
       }
+
+      case "yomu-law":
+        ui.yomuTocLaw = actEl.dataset.law;
+        renderYomu();
+        break;
+
+      case "yomu-open":
+        ui.yomuLaw = actEl.dataset.law;
+        ui.yomuTocLaw = ui.yomuLaw;
+        renderYomu();
+        window.HYOGO_YOMU_VIEW.jump(actEl.dataset.art);
+        break;
+
+      case "yomu-toc":
+        if (navBack()) return;
+        ui.yomuLaw = null;
+        renderYomu();
+        break;
+
+      case "yomu-hide":
+        window.HYOGO_YOMU_VIEW.toggleHide();
+        break;
+
+      case "yomu-kw":
+        if (actEl.closest(".is-hide")) actEl.classList.toggle("open");
+        break;
 
       case "home-cards": {
         const lawId = actEl.dataset.law;

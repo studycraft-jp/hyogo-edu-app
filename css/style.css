@@ -1012,7 +1012,7 @@ a {
   background: var(--bg);
   border-top: 2px solid var(--line);
   display: grid;
-  grid-template-columns: repeat(5, 1fr);
+  grid-template-columns: repeat(6, 1fr);
   padding: 6px 6px calc(6px + env(safe-area-inset-bottom, 0px));
 }
 
@@ -1329,3 +1329,37 @@ body:has(.view.active .action-dock) .toast { bottom: calc(160px + env(safe-area-
   padding-top: 8px;
   padding-bottom: 8px;
 }
+
+/* 読む */
+.yomu-resume { width: 100%; margin-bottom: 12px; }
+.yomu-part { font-size: 15px; color: var(--navy); margin: 20px 0 6px; line-height: 1.5; }
+.yomu-toc { list-style: none; margin: 0; padding: 0; }
+.yomu-toc button {
+  display: flex; gap: 12px; align-items: baseline; width: 100%; min-height: 48px;
+  padding: 11px 4px; background: none; border: none; border-bottom: 1px solid var(--line); text-align: left;
+}
+.yomu-toc b { flex: 0 0 5.6em; color: var(--navy); }
+.yomu-toc button:active { opacity: 0.6; }
+.yomu-bar {
+  position: sticky; top: env(safe-area-inset-top, 0px); z-index: 20; background: var(--bg);
+  display: flex; align-items: center; justify-content: space-between; gap: 8px;
+  padding: 8px 0; border-bottom: 2px solid var(--line);
+}
+.yomu-bar .btn { flex: 0 0 auto; width: auto; padding-left: 14px; padding-right: 14px; }
+.yomu-title { flex: 1; min-width: 0; text-align: center; font-size: 13px; color: var(--ink-soft); line-height: 1.4; }
+.yomu-title span { display: block; color: var(--ink); font-weight: 800; font-size: 15px; }
+.yomu-art { scroll-margin-top: calc(env(safe-area-inset-top, 0px) + 72px); padding: 6px 0 14px; border-bottom: 1px solid var(--line); }
+.yomu-head { font-size: 17px; margin: 10px 0 6px; color: var(--navy); }
+.yomu-head span { font-size: 13px; color: var(--ink-soft); margin-left: 10px; }
+.yomu-p { margin: 0 0 10px; font-size: 17px; font-weight: 500; line-height: 2; }
+.yomu-p.is-kou { padding-left: 1.6em; text-indent: -1.6em; }
+.yomu-p.is-item { padding-left: 3.2em; text-indent: -1.6em; }
+.yomu-num { display: inline-block; min-width: 1.6em; text-indent: 0; font-weight: 800; color: var(--navy); }
+.yomu-kw { font-weight: 800; border-bottom: 2px solid var(--kw-border); }
+.yomu-body.is-hide .yomu-kw {
+  color: transparent; background: var(--navy); border-radius: 4px; border-bottom-color: var(--navy);
+  cursor: pointer; -webkit-user-select: none; user-select: none;
+  -webkit-box-decoration-break: clone; box-decoration-break: clone;
+}
+.yomu-body.is-hide .yomu-kw.open { color: var(--ink); background: var(--kw-bg); border-bottom-color: var(--kw-border); }
+.yomu-body { padding-bottom: 60vh; }
