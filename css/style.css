@@ -1377,3 +1377,10 @@ body:has(.view.active .action-dock) .toast { bottom: calc(160px + env(safe-area-
 }
 .yomu-body.is-hide .yomu-kw.open { color: var(--ink); background: var(--kw-bg); border-bottom-color: var(--kw-border); }
 .yomu-body { padding-bottom: 60vh; }
+
+.yomu-exp { margin: 4px 0 0; }
+.yomu-exp summary { cursor: pointer; font-weight: 800; color: var(--navy); min-height: 44px; display: flex; align-items: center; gap: 6px; }
+.yomu-exp summary::before { content: "▸"; }
+.yomu-exp[open] summary::before { content: "▾"; }
+.yomu-exp p { margin: 0 0 10px; font-size: 15px; line-height: 1.8; overflow-wrap: anywhere; }
+.yomu-exp p b { display: block; font-size: 13px; color: var(--ink-soft); }

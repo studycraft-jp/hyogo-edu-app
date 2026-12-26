@@ -6,10 +6,11 @@ window.HYOGO_EXTRA = { questions: [], cards: [], sets: [] };
 window.HYOGO_FIELD = function (fieldId, fieldName, checkedDate, sources, categoryIdOverride) {
   "use strict";
   const catId = categoryIdOverride || fieldId;
-  function source(key, article) {
+  // date: 条文や資料を確認し直した項目だけ、分野の確認日より新しい日付を指定する
+  function source(key, article, date) {
     const s = sources[key];
     if (!s) throw new Error("出典キーがありません: " + key);
-    return { name: s.name, article: article, url: s.url || "", checkedDate: checkedDate };
+    return { name: s.name, article: article, url: s.url || "", checkedDate: date || checkedDate };
   }
 
   return {
@@ -28,7 +29,7 @@ window.HYOGO_FIELD = function (fieldId, fieldName, checkedDate, sources, categor
           keywords: s.keywords || [],
           pitfall: s.pitfall,
           example: s.example,
-          source: source(s.src[0], s.src[1])
+          source: source(s.src[0], s.src[1], s.src[2])
         }
       });
     },
@@ -59,7 +60,7 @@ window.HYOGO_FIELD = function (fieldId, fieldName, checkedDate, sources, categor
         pitfall: c.pitfall,
         related: c.related || [],
         relatedCards: c.relatedCards || [],
-        source: source(c.src[0], c.src[1])
+        source: source(c.src[0], c.src[1], c.src[2])
       });
     },
     // pos: 正解を置く位置（0〜3）。wrong: [[選択肢, 違う理由], ×3]
@@ -84,7 +85,7 @@ window.HYOGO_FIELD = function (fieldId, fieldName, checkedDate, sources, categor
           wrongReasons: q.wrong.map(function (w) { return w[0] + "：" + w[1]; }),
           plainLanguage: q.plain,
           example: q.example,
-          source: source(q.src[0], q.src[1])
+          source: source(q.src[0], q.src[1], q.src[2])
         }
       });
     }

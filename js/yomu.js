@@ -23,6 +23,19 @@ window.HYOGO_YOMU_VIEW = (function () {
     return `<p class="yomu-p ${item ? "is-item" : "is-kou"}"><span class="yomu-num">${m[1]}</span>${body}</p>`;
   }
 
+  // 条ごとの「説明」。たたんだ状態で表示する
+  function explainHtml(law, a) {
+    const S = (window.HYOGO_SETSUMEI && window.HYOGO_SETSUMEI[law.id]) || {};
+    const e = S[a.id];
+    if (!e) return "";
+    const rows = [["わかりやすく言うと", e.plain], ["なぜ大事か", e.why], ["キーワード", (e.keywords || []).join("／")],
+      ["間違えやすい所", e.pitfall], ["学校での具体例", e.example]];
+    return `<details class="yomu-exp"><summary>説明</summary>
+      ${rows.filter((r) => r[1]).map((r) => `<p><b>${r[0]}</b>${esc(r[1])}</p>`).join("")}
+      <p class="flat-meta">出典：${esc(e.source.name)} ${esc(a.no)}<br><a href="${e.source.url}" target="_blank" rel="noopener">${esc(e.source.url)}</a><br>確認日 ${esc(e.source.checkedDate)}</p>
+    </details>`;
+  }
+
   // いま読んでいる条の場所を覚える
   let current = null;
   let timer = null;
@@ -99,8 +112,9 @@ window.HYOGO_YOMU_VIEW = (function () {
             <article class="yomu-art" data-art="${a.id}">
               <h4 class="yomu-head">${a.no}${a.label ? `<span>${esc(a.label)}</span>` : ""}</h4>
               ${a.lines.map(lineHtml).join("")}
+              ${explainHtml(law, a)}
             </article>`).join("")}`).join("")}
-        <p class="flat-meta">ここまで。出典：<a href="${law.url}" target="_blank" rel="noopener">e-Gov法令検索</a>（確認日 2026-12-25）。短い見出しはアプリで付けたものです。</p>
+        <p class="flat-meta">ここまで。出典：<a href="${law.url}" target="_blank" rel="noopener">e-Gov法令検索</a>（確認日 ${law.id === "gakushiki" ? "2026-12-26" : "2026-12-25"}）。短い見出しはアプリで付けたものです。</p>
       </div>
     `;
   }

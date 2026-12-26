@@ -74,6 +74,7 @@ window.HYOGO_QUESTIONS_LAW = [
   // ========== 教育基本法（4問） ==========
   {
     id: "q-law-003",
+    setId: "set-kihon-01",
     categoryId: "kyoshoku_law",
     lawId: "kihonho",
     lawName: "教育基本法",
@@ -106,6 +107,7 @@ window.HYOGO_QUESTIONS_LAW = [
   },
   {
     id: "q-law-004",
+    setId: "set-kihon-04",
     categoryId: "kyoshoku_law",
     lawId: "kihonho",
     lawName: "教育基本法",
@@ -138,6 +140,7 @@ window.HYOGO_QUESTIONS_LAW = [
   },
   {
     id: "q-law-005",
+    setId: "set-kihon-03",
     categoryId: "kyoshoku_law",
     lawId: "kihonho",
     lawName: "教育基本法",
@@ -170,6 +173,7 @@ window.HYOGO_QUESTIONS_LAW = [
   },
   {
     id: "q-law-006",
+    setId: "set-kihon-04",
     categoryId: "kyoshoku_law",
     lawId: "kihonho",
     lawName: "教育基本法",
@@ -383,7 +387,7 @@ window.HYOGO_QUESTIONS_LAW = [
       reason: "教育公務員特例法第23条第1項は、公立の小学校等の教諭等に対して「その採用の日から1年間」の実践的な研修（初任者研修）を実施しなければならないと定めています。",
       wrongReasons: [
         "3か月間：条文の期間と異なります。",
-        "6か月間：条文の期間と異なります（条件附採用期間と混同しないよう注意）。",
+        "6か月間：条文の期間と異なります。なお、一般の地方公務員の条件付採用期間は原則6か月ですが、公立小学校の教諭等は教育公務員特例法第12条により1年です。",
         "2年間：条文の期間と異なります。"
       ],
       plainLanguage: "公立小学校の先生として新しく採用されたら、採用の日から1年間、実践的な初任者研修を受けます。",
@@ -392,7 +396,7 @@ window.HYOGO_QUESTIONS_LAW = [
         name: "教育公務員特例法（昭和24年法律第1号）",
         article: "第23条第1項",
         url: "https://laws.e-gov.go.jp/law/324AC0000000001",
-        checkedDate: "2026-12-24"
+        checkedDate: "2026-12-26"
       }
     }
   },
@@ -523,8 +527,8 @@ window.HYOGO_QUESTIONS_LAW = [
       source: {
         name: "児童虐待の防止等に関する法律（平成12年法律第82号）",
         article: "第2条",
-        url: "https://laws.e-gov.go.jp/law/412AC0000000082",
-        checkedDate: "2026-12-24"
+        url: "https://laws.e-gov.go.jp/law/412AC1000000082",
+        checkedDate: "2026-12-26"
       }
     }
   },
@@ -555,8 +559,8 @@ window.HYOGO_QUESTIONS_LAW = [
       source: {
         name: "児童虐待の防止等に関する法律（平成12年法律第82号）",
         article: "第6条第1項・第3項",
-        url: "https://laws.e-gov.go.jp/law/412AC0000000082",
-        checkedDate: "2026-12-24"
+        url: "https://laws.e-gov.go.jp/law/412AC1000000082",
+        checkedDate: "2026-12-26"
       }
     }
   },

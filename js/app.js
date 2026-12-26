@@ -16,8 +16,9 @@
     ...EXTRA.cards
   ];
   const LAW_CATEGORY = "kyoshoku_law";
-  const LAW_QUESTIONS = window.HYOGO_QUESTIONS_LAW || [];
-  const ALL_QUESTIONS = [...LAW_QUESTIONS, ...EXTRA.questions];
+  const ALL_QUESTIONS = [...(window.HYOGO_QUESTIONS_LAW || []), ...EXTRA.questions];
+  // 教育法規の「全問」は、法令別の内訳と同じ集め方にそろえる
+  const LAW_QUESTIONS = ALL_QUESTIONS.filter((q) => q.categoryId === LAW_CATEGORY);
   const ALL_SETS = EXTRA.sets || [];
   // データがある追加分野だけを表示する
   const FIELDS = SUBJECTS.fields.filter((f) => ALL_CARDS.some((c) => c.categoryId === f.id));
@@ -219,15 +220,15 @@
     },
     {
       no: 6,
-      title: "教育基本法 第7条〜第15条（教員・家庭・幼児・社会・連携・政治・宗教）",
+      title: "教育基本法 第7条〜第13条（大学・私立学校・教員・家庭・幼児・社会・連携）",
       cardId: "card-kihon-07",
       setId: "set-kihon-03",
       lawId: "kihonho",
-      checkCards: ["card-kihon-09", "card-kihon-10", "card-kihon-13", "card-kihon-14", "card-kihon-15"]
+      checkCards: ["card-kihon-09", "card-kihon-10", "card-kihon-13"]
     },
     {
       no: 7,
-      title: "学施規の校務分掌・主任・学校評議員・学校評価・学年と休業日",
+      title: "学施規の校務分掌・主任・学校評議員・学級数",
       cardId: "card-gakushiki-11",
       setId: "set-gakushiki-03",
       lawId: "gakushiki",
@@ -239,7 +240,39 @@
       cardId: "card-kihon-16",
       setId: "set-kihon-04",
       lawId: "kihonho",
-      checkCards: ["card-kihon-16", "card-kihon-17", "card-kihon-18"]
+      checkCards: ["card-kihon-14", "card-kihon-15", "card-kihon-16", "card-kihon-17", "card-kihon-18"]
+    },
+    {
+      no: 9,
+      title: "学施規の授業時数と特別の教育課程（別表第一・第56条）",
+      cardId: "card-gakushiki-15",
+      setId: "set-gakushiki-04",
+      lawId: "gakushiki",
+      checkCards: ["card-gakushiki-15", "card-gakushiki-16", "card-gakushiki-17"]
+    },
+    {
+      no: 10,
+      title: "学施規の記録と校長の仕事（指導要録・懲戒・表簿）",
+      cardId: "card-gakushiki-19",
+      setId: "set-gakushiki-05",
+      lawId: "gakushiki",
+      checkCards: ["card-gakushiki-19", "card-gakushiki-20", "card-gakushiki-21"]
+    },
+    {
+      no: 11,
+      title: "学施規の卒業・休業日・学校評価のくわしい所",
+      cardId: "card-gakushiki-23",
+      setId: "set-gakushiki-06",
+      lawId: "gakushiki",
+      checkCards: ["card-gakushiki-23", "card-gakushiki-24", "card-gakushiki-25"]
+    },
+    {
+      no: 12,
+      title: "学施規の学校の基礎と職員（学則・校長の資格・支える職員）",
+      cardId: "card-gakushiki-29",
+      setId: "set-gakushiki-07",
+      lawId: "gakushiki",
+      checkCards: ["card-gakushiki-28", "card-gakushiki-29", "card-gakushiki-30"]
     }
   ];
 
@@ -766,7 +799,7 @@
         }
       });
       const acc = attempts > 0 ? `${Math.round((correct / attempts) * 100)}%` : "未挑戦";
-      const cards = ALL_CARDS.filter((c) => c.lawId === law.id && c.cardType !== "compare");
+      const cards = ALL_CARDS.filter((c) => c.lawId === law.id);
       const learnedCards = cards.filter((c) => getCardStatus(c.id) === "learned").length;
       const barPct = qs.length > 0 ? Math.round((solved / qs.length) * 100) : 0;
 
@@ -775,7 +808,7 @@
           <button type="button" class="flat-row" data-action="open-law-practice" data-law="${law.id}">
             <div>
               <div class="flat-title">${escapeHtml(law.name)}</div>
-              <div class="flat-meta">問題 ${solved}/${qs.length}問・暗記 ${learnedCards}/${cards.length}枚</div>
+              <div class="flat-meta">問題 ${solved}/${qs.length}問・暗記 ${learnedCards}/${cards.length}枚${law.id === "kihonho" ? "（比較カードを含む）" : ""}</div>
             </div>
             <div class="flat-right">
               <span class="badge ${attempts > 0 && correct / attempts >= 0.8 ? "badge-ok" : ""}">正答率 ${acc}</span>
@@ -1020,7 +1053,7 @@
 
   function statusBadgeHtml(status) {
     if (status === "learned") return '<span class="badge badge-ok">覚えた</span>';
-    if (status === "check") return '<span class="badge badge-warn">チェック</span>';
+    if (status === "check") return '<span class="badge badge-warn">あやしい</span>';
     return '<span class="badge">未学習</span>';
   }
 
@@ -1534,7 +1567,7 @@
       return;
     }
 
-    // 法令・分野選択後の画面（小テーマセットがある分野は「説明→暗記→5問」を表示）
+    // 法令・分野選択後の画面（小テーマセットがある分野は「説明→暗記→問題」を表示）
     if (ui.practiceLawId) {
       const law = LAW_MAP.get(ui.practiceLawId);
       const fieldSets = ALL_SETS.filter((s) => s.fieldId === law.id);
@@ -1558,7 +1591,7 @@
             ${activeSet.recheck ? '<span class="badge badge-warn">試験前に最新を再確認</span>' : ""}
           </div>
           <h2 class="sec-head" style="margin-top:4px;">${escapeHtml(activeSet.title)}</h2>
-          <p class="sec-sub">問題を解く前に「説明」を読んでから、暗記カード・5問の順に進めるのがおすすめです。</p>
+          <p class="sec-sub">問題を解く前に「説明」を読んでから、暗記カード・問題の順に進めるのがおすすめです。</p>
 
           <div class="card">
             <div class="badge badge-navy" style="margin-bottom:10px;">ステップ1：まず読む説明</div>
@@ -1626,7 +1659,7 @@
 
           <button type="button" class="btn btn-primary btn-block" style="margin-bottom:16px;" data-action="start-law-quiz" data-law="${law.id}">全${lawQuestions.length}問をまとめて解く</button>
 
-          <h3 class="sec-head" style="font-size:17px;">小テーマを選ぶ（説明＋5問＋暗記カード）</h3>
+          <h3 class="sec-head" style="font-size:17px;">小テーマを選ぶ（説明＋問題＋暗記カード）</h3>
           <ul class="flat-list">
             ${fieldSets.map((s) => {
               const qs = ALL_QUESTIONS.filter((q) => q.setId === s.id);
@@ -1651,6 +1684,7 @@
 
       const lawQuestions = ALL_QUESTIONS.filter((q) => q.lawId === law.id);
       const lawCards = ALL_CARDS.filter((c) => c.lawId === law.id && (c.categoryId !== LAW_CATEGORY || c.cardType !== "compare"));
+      const compareCount = ALL_CARDS.filter((c) => c.lawId === law.id).length - lawCards.length;
 
       container.innerHTML = `
         <button type="button" class="btn btn-sub btn-sm back-btn" data-action="back-to-law-list">← 戻る</button>
@@ -1667,7 +1701,7 @@
 
         <div class="card">
           <div class="badge badge-navy" style="margin-bottom:8px;">ステップ2：暗記カードで覚える</div>
-          <p class="flat-meta" style="margin-bottom:12px;">この範囲の暗記カード（${lawCards.length}枚）を確認します。</p>
+          <p class="flat-meta" style="margin-bottom:12px;">この範囲の暗記カード（${lawCards.length}枚）を確認します。${compareCount ? `ほかに比較カード${compareCount}枚があり、暗記タブの「比較カード」で開けます。` : ""}</p>
           <button type="button" class="btn btn-navy btn-block" data-action="practice-to-cards" data-law="${law.id}">暗記カードを開く（${lawCards.length}枚）</button>
         </div>
 
@@ -1907,7 +1941,7 @@
     container.innerHTML = `
       <h2 class="sec-head">復習</h2>
       <div class="info-box">
-        <b>間隔復習のルール：</b>1日後 → 3日後 → 7日後 → 14日後の順に出題します。正解（覚えた）で次の間隔へ進み、間違い（「わからない」や「チェック」）で最初（1日後）に戻ります。
+        <b>間隔復習のルール：</b>1日後 → 3日後 → 7日後 → 14日後の順に出題します。正解（覚えた）で次の間隔へ進み、間違い（「わからない」や「まだあやしい」）で最初（1日後）に戻ります。
       </div>
 
       <div class="metrics-3">
@@ -2656,7 +2690,7 @@
         const cid = actEl.dataset.cardId;
         const rate = actEl.dataset.rate;
         recordCardResult(cid, rate);
-        showToast(rate === "learned" ? "「覚えた」に記録しました" : "「チェック」に入れました（復習に追加）");
+        showToast(rate === "learned" ? "「覚えた」に記録しました" : "「あやしい」に入れました（復習に追加）");
         const list = ui.memCardList.length > 0 ? ui.memCardList : getFilteredCards();
         if (ui.memCardIdx < list.length - 1) {
           ui.memCardIdx += 1;

@@ -4,7 +4,7 @@
 window.HYOGO_SUBJECTS = {
   // 大分野（タブやフィルタで将来拡張可能）
   categories: [
-    { id: "kyoshoku_law", name: "教育法規", active: true, note: "20問・暗記カード" },
+    { id: "kyoshoku_law", name: "教育法規", active: true, note: "問題・暗記カード" },
     { id: "kyoshoku_principle", name: "教育原理・教育心理・教育史", active: true, note: "各20問・暗記カード" },
     { id: "elem_5_rest", name: "小学校専門の残り（英語）", active: false, note: "今後5問ずつ追加予定" },
     { id: "general_rest", name: "一般教養の残り（国・社・数・理・英・時事など）", active: false, note: "今後5問ずつ追加予定" }
